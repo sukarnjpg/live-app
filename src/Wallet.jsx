@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import { doc, updateDoc } from "firebase/firestore";
+import { collection, query, where, limit, onSnapshot } from "firebase/firestore";
 import { auth, db } from "./firebase";
-import { COUNTRIES, flag } from "./countries";
 import UpiPay from "./UpiPay";
 
 // Loads Razorpay's checkout script once
@@ -28,30 +27,31 @@ async function api(path, body) {
   return data;
 }
 
+const HISTORY_LABELS = {
+  purchase: "Bought coins",
+  premium_entry: "Premium live entry",
+  gift_sent: "Gift sent",
+  premium_earning: "Premium viewer",
+  gift_received: "Gift received",
+};
+
+function when(ts) {
+  const ms = ts?.toMillis?.();
+  return ms ? new Date(ms).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+}
+
 export default function Wallet({ coins, earnings = 0, earningsPaise = 0, country, uid, isGuest, onClose }) {
   const [packs, setPacks] = useState({});
   const [testMode, setTestMode] = useState(false);
   const [upi, setUpi] = useState(null);
-  const [upiPack, setUpiPack] = useState(null); // pack id being paid by UPI
+  const [upiPack, setUpiPack] = useState(null);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [history, setHistory] = useState([]);
+  const [pending, setPending] = useState([]);
   const [payout, setPayout] = useState({ minPaise: 0 });
   const [upiId, setUpiId] = useState("");
   const [payoutMsg, setPayoutMsg] = useState("");
-
-  useEffect(() => {
-    fetch("/api/payouts/info").then((r) => r.json()).then(setPayout).catch(() => {});
-  }, []);
-
-  async function withdraw() {
-    setPayoutMsg("");
-    try {
-      const r = await api("/api/payouts/request", { upiId });
-      setPayoutMsg(`Withdrawal of ₹${(r.amountPaise / 100).toFixed(2)} requested. You'll be paid to ${upiId} soon.`);
-    } catch (err) {
-      setPayoutMsg(err.message);
-    }
-  }
 
   useEffect(() => {
     fetch("/api/coins/packs")
@@ -62,7 +62,32 @@ export default function Wallet({ coins, earnings = 0, earningsPaise = 0, country
         setUpi(d.upi);
       })
       .catch(() => setMessage("Could not load coin packs. Is server.mjs running?"));
+    fetch("/api/payouts/info").then((r) => r.json()).then(setPayout).catch(() => {});
   }, []);
+
+  // Your recent coin history and UPI payments still being checked
+  useEffect(() => {
+    if (!uid) return;
+    const stopHistory = onSnapshot(
+      query(collection(db, "transactions"), where("uid", "==", uid), limit(30)),
+      (snap) => {
+        const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        items.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+        setHistory(items.slice(0, 10));
+      },
+      () => {}
+    );
+    const stopPending = onSnapshot(
+      query(collection(db, "topups"), where("uid", "==", uid), where("status", "==", "pending")),
+      (snap) => setPending(snap.docs.map((d) => ({ utr: d.id, ...d.data() }))),
+      () => {}
+    );
+    return () => { stopHistory(); stopPending(); };
+  }, [uid]);
+
+  // Cheapest price per coin gets the "Best value" tag
+  const entries = Object.entries(packs);
+  const best = entries.reduce((b, [id, p]) => (!b || p.price / p.coins < b.rate ? { id, rate: p.price / p.coins } : b), null);
 
   async function buy(packId) {
     setBusy(packId);
@@ -70,21 +95,19 @@ export default function Wallet({ coins, earnings = 0, earningsPaise = 0, country
     try {
       if (testMode) {
         const r = await api("/api/coins/test-buy", { pack: packId });
-        setMessage(`Test mode: added ${r.added} coins (no payment).`);
+        setMessage(`Test mode: added ${r.added} coins.`);
         setBusy("");
         return;
       }
       if (upi) {
-        setUpiPack(packId); // show the QR screen
+        setUpiPack(packId);
         setBusy("");
         return;
       }
       const ok = await loadRazorpay();
       if (!ok) throw new Error("Could not load the payment window. Check your internet.");
-
       const order = await api("/api/coins/order", { pack: packId });
       const user = auth.currentUser;
-
       const checkout = new window.Razorpay({
         key: order.keyId,
         order_id: order.orderId,
@@ -93,7 +116,7 @@ export default function Wallet({ coins, earnings = 0, earningsPaise = 0, country
         name: "Live app",
         description: `${order.coins} coins`,
         prefill: { name: user.displayName || "", email: user.email || "" },
-        theme: { color: "#6a1b9a" },
+        theme: { color: "#ffb224" },
         handler: async (response) => {
           try {
             const result = await api("/api/coins/verify", response);
@@ -117,26 +140,75 @@ export default function Wallet({ coins, earnings = 0, earningsPaise = 0, country
     }
   }
 
+  async function withdraw() {
+    setPayoutMsg("");
+    try {
+      const r = await api("/api/payouts/request", { upiId });
+      setPayoutMsg(`Withdrawal of ₹${(r.amountPaise / 100).toFixed(2)} requested. You’ll be paid to ${upiId} soon.`);
+    } catch (err) {
+      setPayoutMsg(err.message);
+    }
+  }
+
+  const canBuy = !isGuest && !(upi && !testMode && country !== "IN");
+
   return (
-    <div className="live">
+    <div className="live store">
       <div className="room-bar">
-        <h2>Wallet</h2>
+        <h2>Coin store</h2>
         <button onClick={onClose}>Back</button>
       </div>
 
-      <p className="balance">🪙 {coins} coins</p>
+      <div className="store-balance">
+        <span className="hint">Your coins</span>
+        <span className="balance">🪙 {coins.toLocaleString("en-IN")}</span>
+        <span className="hint">Use coins to join premium lives and send gifts.</span>
+      </div>
 
-      <label className="country-pick">
-        Your country:{" "}
-        <select
-          value={country || ""}
-          onChange={(e) => updateDoc(doc(db, "users", uid), { country: e.target.value })}
-        >
-          {COUNTRIES.map((c) => (
-            <option key={c.code} value={c.code}>{flag(c.code)} {c.name}</option>
-          ))}
-        </select>
-      </label>
+      {pending.map((t) => (
+        <p key={t.utr} className="pending">
+          ₹{t.amount} for 🪙 {t.coins} is being checked. Coins arrive once it’s verified.
+        </p>
+      ))}
+
+      {upiPack ? (
+        <UpiPay
+          upi={upi}
+          packId={upiPack}
+          pack={packs[upiPack]}
+          onCancel={() => setUpiPack(null)}
+          onSubmit={async (body) => {
+            await api("/api/topups/submit", body);
+            setUpiPack(null);
+            setMessage("Payment submitted. Coins will be added after it’s verified, usually within a few hours.");
+          }}
+        />
+      ) : isGuest ? (
+        <p className="message">Sign in with Google to buy coins, so they stay safe in your account.</p>
+      ) : !canBuy ? (
+        <p className="message">Buying coins is currently available only in India.</p>
+      ) : (
+        <>
+          {testMode && <p className="hint">Developer test mode: coins are free.</p>}
+          <div className="packs">
+            {entries.map(([id, p]) => {
+              const tag = p.tag || (best?.id === id && entries.length > 1 ? "Best value" : "");
+              return (
+                <button key={id} className={"pack" + (tag ? " tagged" : "")} disabled={!!busy} onClick={() => buy(id)}>
+                  {tag && <span className="pack-tag">{tag}</span>}
+                  <span className="pack-icon" aria-hidden="true">🪙</span>
+                  <span className="pack-coins">{p.coins.toLocaleString("en-IN")}</span>
+                  <span className="pack-price">{busy === id ? "Opening…" : `₹${p.price}`}</span>
+                  <span className="hint">₹{(p.price / p.coins).toFixed(2)} per coin</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="hint">Paid with UPI. Coins can’t be exchanged back for money.</p>
+        </>
+      )}
+      {message && <p className="message">{message}</p>}
+
       {earnings > 0 && (
         <div className="earn">
           <h3>Creator earnings</h3>
@@ -154,37 +226,24 @@ export default function Wallet({ coins, earnings = 0, earningsPaise = 0, country
         </div>
       )}
 
-      {upiPack ? (
-        <UpiPay
-          upi={upi}
-          packId={upiPack}
-          pack={packs[upiPack]}
-          onCancel={() => setUpiPack(null)}
-          onSubmit={async (body) => {
-            await api("/api/topups/submit", body);
-            setUpiPack(null);
-            setMessage("Payment submitted. Coins will be added after we verify it, usually within a few hours.");
-          }}
-        />
-      ) : isGuest ? (
-        <p className="message">Sign in with Google to buy coins, so they stay safe in your account.</p>
-      ) : upi && !testMode && country !== "IN" ? (
-        <p className="message">Buying coins is currently available only in India.</p>
-      ) : (
-        <>
-        {testMode && <p className="hint">Developer test mode: coins are free.</p>}
-        <div className="packs">
-          {Object.entries(packs).map(([id, p]) => (
-            <button key={id} className="pack" disabled={!!busy} onClick={() => buy(id)}>
-              <span className="pack-coins">🪙 {p.coins}</span>
-              <span>₹{p.price}</span>
-              {busy === id && <span className="hint">Opening…</span>}
-            </button>
-          ))}
+      {history.length > 0 && (
+        <div className="history">
+          <h3>Recent activity</h3>
+          <ul>
+            {history.map((t) => (
+              <li key={t.id}>
+                <span>
+                  {HISTORY_LABELS[t.type] || t.type}
+                  <span className="hint"> {when(t.createdAt)}</span>
+                </span>
+                <b className={t.coins < 0 ? "minus" : "plus"}>
+                  {t.coins > 0 ? "+" : ""}{t.coins}
+                </b>
+              </li>
+            ))}
+          </ul>
         </div>
-        </>
       )}
-      {message && <p className="message">{message}</p>}
     </div>
   );
 }

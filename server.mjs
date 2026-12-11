@@ -1,7 +1,8 @@
 // Backend for the live app: Agora tokens + coin wallet.
 // Run from the project folder:  node --env-file=.env server.mjs
 import http from "node:http";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync, statSync, createReadStream } from "node:fs";
+import path from "node:path";
 import crypto from "node:crypto";
 import pkg from "agora-token";
 import { initializeApp, cert } from "firebase-admin/app";
@@ -11,13 +12,14 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 const { RtcTokenBuilder, RtcRole } = pkg;
 const APP_ID = process.env.VITE_AGORA_APP_ID;
 const CERT = process.env.AGORA_APP_CERTIFICATE;
-const SERVICE_ACCOUNT = process.env.FIREBASE_SERVICE_ACCOUNT;
+const SERVICE_ACCOUNT = process.env.FIREBASE_SERVICE_ACCOUNT; // file path (on your computer)
+const SERVICE_ACCOUNT_JSON = process.env.FIREBASE_SERVICE_ACCOUNT_JSON; // file contents (on the host)
 const RZP_KEY_ID = process.env.RAZORPAY_KEY_ID;
 const RZP_SECRET = process.env.RAZORPAY_KEY_SECRET;
-const PORT = 3001;
+const PORT = process.env.PORT || 3001;
 
-if (!APP_ID || !CERT || !SERVICE_ACCOUNT) {
-  console.error("Missing VITE_AGORA_APP_ID, AGORA_APP_CERTIFICATE or FIREBASE_SERVICE_ACCOUNT in .env");
+if (!APP_ID || !CERT || !(SERVICE_ACCOUNT || SERVICE_ACCOUNT_JSON)) {
+  console.error("Missing VITE_AGORA_APP_ID, AGORA_APP_CERTIFICATE or FIREBASE_SERVICE_ACCOUNT(_JSON)");
   process.exit(1);
 }
 
@@ -35,14 +37,15 @@ if (!PAYMENTS_ON && !TEST_PURCHASES) {
 }
 if (TEST_PURCHASES) console.warn("⚠ ALLOW_TEST_PURCHASES is ON: coins are free. Development only!");
 
-initializeApp({ credential: cert(JSON.parse(readFileSync(SERVICE_ACCOUNT, "utf8"))) });
+const serviceAccount = JSON.parse(SERVICE_ACCOUNT_JSON || readFileSync(SERVICE_ACCOUNT, "utf8"));
+initializeApp({ credential: cert(serviceAccount) });
 const adminAuth = getAuth();
 const db = getFirestore();
 
 // Coin packs (prices in ₹). Change these to your own pricing.
 const PACKS = {
   small: { coins: 60, price: 49 },
-  medium: { coins: 300, price: 199 },
+  medium: { coins: 300, price: 199, tag: "Most popular" },
   large: { coins: 1000, price: 599 },
 };
 
@@ -60,6 +63,25 @@ const GIFTS = {
 
 // Simple chat spam protection: one message per 2 seconds per user
 const lastChat = new Map();
+
+// ---------- website files (the built app in /dist) ----------
+const DIST = path.resolve("dist");
+const TYPES = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
+  ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
+  ".ico": "image/x-icon", ".json": "application/json", ".woff2": "font/woff2",
+  ".webmanifest": "application/manifest+json",
+};
+
+function serveApp(url, res) {
+  if (!existsSync(DIST)) return false;
+  let file = path.join(DIST, decodeURIComponent(url.pathname));
+  if (!file.startsWith(DIST)) return false;
+  if (!existsSync(file) || statSync(file).isDirectory()) file = path.join(DIST, "index.html");
+  res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
+  createReadStream(file).pipe(res);
+  return true;
+}
 
 // ---------- helpers ----------
 function send(res, status, data) {
@@ -516,6 +538,9 @@ http.createServer(async (req, res) => {
       });
       return send(res, 200, { ok: true });
     }
+
+    // Anything that isn't /api is the app itself
+    if (req.method === "GET" && !url.pathname.startsWith("/api/") && serveApp(url, res)) return;
 
     send(res, 404, { error: "Not found" });
   } catch (err) {

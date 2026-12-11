@@ -89,7 +89,11 @@ export default function Home({ isGuest, myCountry, onGoLive, onWatch }) {
         <div className="grid">
           {active.map((l) => (
             <button key={l.id} className="card" onClick={() => onWatch(l)}>
-              {l.photo ? <img src={l.photo} alt="" /> : <div className="avatar">{l.name?.[0]}</div>}
+              {l.thumb || l.photo ? (
+                <img src={l.thumb || l.photo} alt="" />
+              ) : (
+                <div className="avatar">{l.name?.[0]}</div>
+              )}
               <span className="badge">LIVE</span>
               {l.premium && <span className="badge premium">💎 {l.price}</span>}
               <span className="card-name">{flag(l.country)} {l.name}</span>

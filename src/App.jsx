@@ -8,6 +8,7 @@ import Home from "./Home";
 import LiveRoom from "./LiveRoom";
 import Wallet from "./Wallet";
 import Admin from "./Admin";
+import Profile from "./Profile";
 import { guessCountry } from "./countries";
 import "./App.css";
 
@@ -18,6 +19,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [showWallet, setShowWallet] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
 
   // Ask the server if this user is an admin (to show the Admin button)
@@ -132,8 +134,10 @@ export default function App() {
   return (
     <div>
       <header className="topbar">
-        {profile?.photo && <img src={profile.photo} alt="" />}
-        <span className="name">{profile?.name}</span>
+        <button className="me" onClick={() => { setShowProfile(true); setShowWallet(false); setShowAdmin(false); }}>
+          {profile?.photo ? <img src={profile.photo} alt="" /> : <span className="me-dot">{profile?.name?.[0]}</span>}
+          <span className="name">{profile?.name}</span>
+        </button>
         {isAdmin && <button onClick={() => setShowAdmin(true)}>Admin</button>}
         <button className="coins" onClick={() => setShowWallet(true)}>
           🪙 {profile?.coins ?? 0}
@@ -142,7 +146,9 @@ export default function App() {
         <button onClick={() => signOut(auth)}>Log out</button>
       </header>
       {error && <p className="error center">{error}</p>}
-      {showAdmin ? (
+      {showProfile ? (
+        <Profile uid={user.uid} profile={profile} isGuest={user.isAnonymous} onClose={() => setShowProfile(false)} />
+      ) : showAdmin ? (
         <Admin onClose={() => setShowAdmin(false)} />
       ) : showWallet ? (
         <Wallet
@@ -171,7 +177,10 @@ export default function App() {
             setRoom({
               mode: "host",
               roomId: user.uid,
-              host: { name: profile?.name, photo: profile?.photo, country: profile?.country, premium, price },
+              host: {
+                name: profile?.name, photo: profile?.photo, thumb: profile?.thumb,
+                country: profile?.country, premium, price,
+              },
             })
           }
           onWatch={(live) =>

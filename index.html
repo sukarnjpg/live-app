@@ -2,11 +2,29 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>live-app</title>
+    <title>Live app</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#170d22" />
+    <link rel="icon" type="image/png" href="/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <script>
+      // If the app fails to start, show the error instead of a blank screen
+      function showStartError(msg) {
+        var root = document.getElementById("root");
+        if (root && !root.hasChildNodes()) {
+          root.innerHTML =
+            '<div style="font-family:system-ui;padding:24px;color:#f6eef9;background:#170d22;min-height:100vh">' +
+            "<h2>App failed to start</h2><p>Send this message to support:</p>" +
+            '<pre style="white-space:pre-wrap;background:#241634;padding:12px;border-radius:8px"></pre></div>';
+          root.querySelector("pre").textContent = msg;
+        }
+      }
+      window.addEventListener("error", function (e) { showStartError(String(e.message || e.error)); });
+      window.addEventListener("unhandledrejection", function (e) { showStartError(String(e.reason && e.reason.message || e.reason)); });
+    </script>
   </head>
-  <body>
+  <body style="margin:0;background:#170d22">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

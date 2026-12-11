@@ -111,6 +111,7 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
         await setDoc(liveRef, {
           name: host.name,
           photo: host.photo || "",
+          thumb: host.thumb || "",
           country: host.country || "",
           premium: !!host.premium,
           price: host.premium ? host.price : 0,
@@ -177,7 +178,7 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
   }
 
   return (
-    <div className="live">
+    <div className="live room">
       <div className="room-bar">
         <span className="room-name">{mode === "host" ? "Your live" : host.name}</span>
         <button onClick={onExit}>{mode === "host" ? "End live" : "Leave"}</button>
