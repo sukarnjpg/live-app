@@ -76,6 +76,13 @@ const GIFTS = {
 // Simple chat spam protection: one message per 2 seconds per user
 const lastChat = new Map();
 
+// A "premium session": viewers pay once per session. A new session starts when a creator
+// switches a free live to premium (or starts a live as premium).
+function liveSession(l) {
+  return l.premiumSession ?? l.startedAt?.toMillis?.();
+}
+const lastPremiumSwitch = new Map();
+
 // ---------- safety helpers ----------
 const REPORT_REASONS = ["sexual", "violence", "harassment", "scam", "minor", "other"];
 const lastReport = new Map();
@@ -177,7 +184,7 @@ http.createServer(async (req, res) => {
         const l = live.data();
         if (l.premium) {
           const access = await db.collection("access").doc(`${channel}_${user.uid}`).get();
-          const session = l.startedAt?.toMillis?.();
+          const session = liveSession(l);
           if (!access.exists || access.data().session !== session) {
             return send(res, 402, { error: "premium", price: l.price });
           }
@@ -185,7 +192,9 @@ http.createServer(async (req, res) => {
       }
 
       const role = isHost ? RtcRole.PUBLISHER : RtcRole.SUBSCRIBER;
-      const validFor = 60 * 60;
+      // Viewers get short tokens (the app renews them): if a live turns premium,
+      // anyone who hasn't paid can't renew and is disconnected within minutes.
+      const validFor = isHost ? 60 * 60 : 5 * 60;
       const token = RtcTokenBuilder.buildTokenWithUid(APP_ID, CERT, channel, 0, role, validFor, validFor);
       return send(res, 200, { token });
     }
@@ -209,7 +218,7 @@ http.createServer(async (req, res) => {
         const [live, viewer, access] = await Promise.all([t.get(liveRef), t.get(viewerRef), t.get(accessRef)]);
         if (!live.exists) return { status: 404, error: "This live has ended" };
         const l = live.data();
-        const session = l.startedAt?.toMillis?.();
+        const session = liveSession(l);
         if (!l.premium) return { status: 200, ok: true, charged: 0 };
         if (access.exists && access.data().session === session) {
           return { status: 200, ok: true, charged: 0 }; // already paid for this live
@@ -440,6 +449,37 @@ http.createServer(async (req, res) => {
       return send(res, status, body);
     }
 
+    // Creator switches their own live between free and premium
+    if (url.pathname === "/api/live/premium" && req.method === "POST") {
+      const user = await getUser(req);
+      if (!user) return send(res, 401, { error: "Please log in" });
+
+      const { premium, price } = await readBody(req);
+      const cost = Number(price);
+      if (premium && !(Number.isInteger(cost) && cost >= 1 && cost <= 10000)) {
+        return send(res, 400, { error: "Price must be between 1 and 10,000 coins" });
+      }
+
+      const now = Date.now();
+      if (now - (lastPremiumSwitch.get(user.uid) || 0) < 5000) {
+        return send(res, 429, { error: "Please wait a few seconds before changing again" });
+      }
+      lastPremiumSwitch.set(user.uid, now);
+
+      const liveRef = db.collection("lives").doc(user.uid);
+      const live = await liveRef.get();
+      if (!live.exists) return send(res, 404, { error: "You are not live" });
+
+      if (!premium) {
+        await liveRef.update({ premium: false, price: 0 });
+      } else if (live.data().premium) {
+        await liveRef.update({ price: cost }); // only the price changes: people who paid keep access
+      } else {
+        await liveRef.update({ premium: true, price: cost, premiumSession: now }); // new session: everyone pays
+      }
+      return send(res, 200, { ok: true });
+    }
+
     // Report a live
     if (url.pathname === "/api/report" && req.method === "POST") {
       const user = await getUser(req);
@@ -605,7 +645,7 @@ http.createServer(async (req, res) => {
         const [live, viewer, access] = await Promise.all([t.get(liveRef), t.get(viewerRef), t.get(accessRef)]);
         if (!live.exists) return { status: 404, error: "This live has ended" };
         const l = live.data();
-        if (l.premium && (!access.exists || access.data().session !== l.startedAt?.toMillis?.())) {
+        if (l.premium && (!access.exists || access.data().session !== liveSession(l))) {
           return { status: 403, error: "Join this premium live first" };
         }
         const v = viewer.data() || {};
@@ -664,7 +704,7 @@ http.createServer(async (req, res) => {
       // In premium lives, only the creator and paid viewers can chat
       if (l.premium && roomId !== user.uid) {
         const access = await db.collection("access").doc(`${roomId}_${user.uid}`).get();
-        if (!access.exists || access.data().session !== l.startedAt?.toMillis?.()) {
+        if (!access.exists || access.data().session !== liveSession(l)) {
           return send(res, 403, { error: "Join this premium live first" });
         }
       }

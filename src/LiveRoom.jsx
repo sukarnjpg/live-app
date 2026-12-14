@@ -46,18 +46,54 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
   const [reason, setReason] = useState("");
   const [reportNote, setReportNote] = useState("");
   const [reportMsg, setReportMsg] = useState("");
+  const [livePremium, setLivePremium] = useState(!!host.premium);
+  const [livePrice, setLivePrice] = useState(host.price || 0);
+  const [wantPremium, setWantPremium] = useState(!!host.premium);
+  const [wantPrice, setWantPrice] = useState(host.price || 20);
+  const [hostMsg, setHostMsg] = useState("");
   const [chatText, setChatText] = useState("");
   const [chatError, setChatError] = useState("");
   const [joinedAt] = useState(() => Date.now());
 
-  // If this live disappears (creator ended it, or a moderator removed it), leave gracefully
+  // Watches the live's record: ended? switched between free and premium? new price?
   useEffect(() => {
     let seen = false;
+    let lastSession; // null = free, otherwise the premium session
     return onSnapshot(doc(db, "lives", roomId), (snap) => {
-      if (snap.exists()) seen = true;
-      else if (seen) setEnded(true);
+      if (!snap.exists()) {
+        if (seen) setEnded(true);
+        return;
+      }
+      const d = snap.data();
+      setLivePremium(!!d.premium);
+      setLivePrice(d.price || 0);
+      const session = d.premium ? (d.premiumSession ?? "start") : null;
+      // A viewer is watching and the live just turned premium (or free): re-check access
+      if (seen && mode === "viewer" && session !== lastSession) setAttempt((a) => a + 1);
+      seen = true;
+      lastSession = session;
     }, () => {});
-  }, [roomId]);
+  }, [roomId, mode]);
+
+  async function applyPremium() {
+    setHostMsg("");
+    const price = Math.floor(Number(wantPrice));
+    if (wantPremium && !livePremium) {
+      const ok = window.confirm(
+        `Everyone watching will need to pay ${price} coins to keep watching. Switch to premium?`
+      );
+      if (!ok) return;
+    }
+    const { status, data } = await api("/api/live/premium", {
+      method: "POST",
+      body: JSON.stringify({ premium: wantPremium, price }),
+    });
+    setHostMsg(
+      status === 200
+        ? wantPremium ? "Premium is on." : "Your live is free again."
+        : data.error || "Could not change this."
+    );
+  }
 
   const exitRef = useRef(onExit);
   exitRef.current = onExit;
@@ -147,6 +183,9 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
         if (cancelled) return;
         tracks[1].play(videoRef.current);
         await client.publish(tracks);
+        client.on("token-privilege-will-expire", async () => {
+          try { await client.renewToken(await getToken(roomId, "host")); } catch (err) { console.error(err); }
+        });
 
         await setDoc(liveRef, {
           name: host.name,
@@ -176,6 +215,16 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
           setMessage("");
         });
         client.on("user-unpublished", () => setMessage("The creator has ended the live."));
+        // Tokens are short; renew before they expire. If the live turned premium
+        // and this viewer hasn't paid, renewal is refused and we show the unlock screen.
+        client.on("token-privilege-will-expire", async () => {
+          try {
+            await client.renewToken(await getToken(roomId, "audience"));
+          } catch (err) {
+            if (err.premium) setAttempt((a) => a + 1);
+          }
+        });
+        client.on("token-privilege-did-expire", () => setAttempt((a) => a + 1));
         await client.join(APP_ID, roomId, token, null);
         setNeedsUnlock(false);
         setMessage("Waiting for the creator…");
@@ -198,7 +247,7 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
         clearInterval(heartbeat);
         tracks.forEach((t) => t.close());
         if (listedLive) deleteDoc(liveRef).catch(() => {});
-        if (client) client.leave();
+        if (client) client.leave().catch(() => {});
       });
     };
   }, [mode, roomId, attempt]);
@@ -262,9 +311,9 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
       {needsUnlock ? (
         <div className="unlock">
           <h3>💎 Premium live</h3>
-          <p>Enter for {host.price} coins. You have {coins}.</p>
-          {coins >= host.price ? (
-            <button onClick={unlock}>Enter for {host.price} coins</button>
+          <p>Enter for {livePrice} coins. You have {coins}.</p>
+          {coins >= livePrice ? (
+            <button onClick={unlock}>Enter for {livePrice} coins</button>
           ) : (
             <button onClick={onOpenWallet}>Buy coins</button>
           )}
@@ -286,6 +335,31 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
         </div>
       )}
       {message && <p className="message">{message}</p>}
+
+      {mode === "host" && !ended && (
+        <div className="host-tools">
+          <span className={livePremium ? "state premium" : "state"}>
+            {livePremium ? `💎 Premium · ${livePrice} coins` : "Free live"}
+          </span>
+          <label>
+            <input type="checkbox" checked={wantPremium} onChange={(e) => setWantPremium(e.target.checked)} />
+            Premium
+          </label>
+          {wantPremium && (
+            <input
+              type="number" min="1" max="10000" value={wantPrice}
+              onChange={(e) => setWantPrice(e.target.value)} aria-label="Entry price in coins"
+            />
+          )}
+          <button
+            onClick={applyPremium}
+            disabled={wantPremium === livePremium && (!wantPremium || Number(wantPrice) === livePrice)}
+          >
+            Apply
+          </button>
+          {hostMsg && <span className="hint">{hostMsg}</span>}
+        </div>
+      )}
 
       {!needsUnlock && (
         <div className="chat">
