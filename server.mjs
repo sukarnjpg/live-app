@@ -18,8 +18,20 @@ const RZP_KEY_ID = process.env.RAZORPAY_KEY_ID;
 const RZP_SECRET = process.env.RAZORPAY_KEY_SECRET;
 const PORT = process.env.PORT || 3001;
 
-if (!APP_ID || !CERT || !(SERVICE_ACCOUNT || SERVICE_ACCOUNT_JSON)) {
-  console.error("Missing VITE_AGORA_APP_ID, AGORA_APP_CERTIFICATE or FIREBASE_SERVICE_ACCOUNT(_JSON)");
+// Startup check: lists which settings are present (never prints the secret values)
+const REQUIRED = {
+  VITE_AGORA_APP_ID: APP_ID,
+  AGORA_APP_CERTIFICATE: CERT,
+  "FIREBASE_SERVICE_ACCOUNT or FIREBASE_SERVICE_ACCOUNT_JSON": SERVICE_ACCOUNT || SERVICE_ACCOUNT_JSON,
+};
+console.log("Settings check:");
+for (const [name, value] of Object.entries(REQUIRED)) {
+  console.log(`  ${value ? "✅" : "❌"} ${name}${value ? ` (length ${String(value).length})` : " MISSING"}`);
+}
+const similar = Object.keys(process.env).filter((k) => /AGORA|FIREBASE|RAZORPAY|UPI|ADMIN/i.test(k));
+console.log("  Setting names this server can see:", similar.join(", ") || "(none)");
+if (Object.values(REQUIRED).some((v) => !v)) {
+  console.error("Server stopped: add the ❌ settings above, then redeploy.");
   process.exit(1);
 }
 
