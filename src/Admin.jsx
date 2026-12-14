@@ -13,8 +13,16 @@ async function api(path, body) {
   return data;
 }
 
-// Admin page: check each payment in your bank app, then approve or reject
-export default function Admin({ onClose }) {
+const REASONS = {
+  sexual: "Nudity / sexual content",
+  violence: "Violence or self-harm",
+  harassment: "Harassment or hate",
+  scam: "Scam or spam",
+  minor: "Person under 18",
+  other: "Something else",
+};
+
+function Payments() {
   const [items, setItems] = useState([]);
   const [message, setMessage] = useState("Loading…");
 
@@ -27,7 +35,6 @@ export default function Admin({ onClose }) {
       setMessage(err.message);
     }
   }
-
   useEffect(() => { load(); }, []);
 
   async function decide(utr, approve) {
@@ -40,14 +47,8 @@ export default function Admin({ onClose }) {
   }
 
   return (
-    <div className="live">
-      <div className="room-bar">
-        <h2>Pending UPI payments</h2>
-        <button onClick={onClose}>Back</button>
-      </div>
-      <p className="hint">
-        Approve only after you see a payment with the same UTR and amount in your bank app.
-      </p>
+    <>
+      <p className="hint">Approve only after you see the same UTR and amount in your bank app.</p>
       <button onClick={load}>Refresh</button>
       {message && <p className="message">{message}</p>}
       {items.map((t) => (
@@ -61,6 +62,130 @@ export default function Admin({ onClose }) {
           </div>
         </div>
       ))}
+    </>
+  );
+}
+
+function Reports() {
+  const [items, setItems] = useState([]);
+  const [message, setMessage] = useState("Loading…");
+
+  async function load() {
+    try {
+      const d = await api("/api/admin/reports");
+      setItems(d.reports);
+      setMessage(d.reports.length ? "" : "No open reports.");
+    } catch (err) {
+      setMessage(err.message);
+    }
+  }
+  useEffect(() => { load(); }, []);
+
+  async function act(roomId, action) {
+    const text = { ban: "Ban this account? They can no longer log in.", end: "End this live now?", dismiss: "Dismiss these reports?" }[action];
+    if (!window.confirm(text)) return;
+    try {
+      await api("/api/admin/reports/resolve", { roomId, action });
+      load();
+    } catch (err) {
+      setMessage(err.message);
+    }
+  }
+
+  return (
+    <>
+      <button onClick={load}>Refresh</button>
+      {message && <p className="message">{message}</p>}
+      {items.map((g) => (
+        <div key={g.roomId} className="earn">
+          <p>
+            <b>{g.creatorName}</b> · {g.count} report{g.count > 1 ? "s" : ""}{" "}
+            {g.live && <span className="badge-inline">LIVE NOW</span>}
+          </p>
+          <p>{Object.entries(g.reasons).map(([r, n]) => `${REASONS[r] || r} ×${n}`).join(", ")}</p>
+          {g.notes.map((n, i) => <p key={i} className="hint">“{n}”</p>)}
+          <div className="chat">
+            {g.live && <button onClick={() => act(g.roomId, "end")}>End live</button>}
+            <button onClick={() => act(g.roomId, "ban")}>Ban</button>
+            <button onClick={() => act(g.roomId, "dismiss")}>Dismiss</button>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function Lives() {
+  const [items, setItems] = useState([]);
+  const [message, setMessage] = useState("Loading…");
+
+  async function load() {
+    try {
+      const d = await api("/api/admin/lives");
+      setItems(d.lives);
+      setMessage(d.lives.length ? "" : "No one is live.");
+    } catch (err) {
+      setMessage(err.message);
+    }
+  }
+  useEffect(() => { load(); }, []);
+
+  async function end(roomId) {
+    if (!window.confirm("End this live now?")) return;
+    try {
+      await api("/api/admin/live/end", { roomId });
+      load();
+    } catch (err) {
+      setMessage(err.message);
+    }
+  }
+  async function ban(roomId) {
+    if (!window.confirm("Ban this account? They can no longer log in.")) return;
+    try {
+      await api("/api/admin/ban", { uid: roomId, ban: true });
+      load();
+    } catch (err) {
+      setMessage(err.message);
+    }
+  }
+
+  return (
+    <>
+      <button onClick={load}>Refresh</button>
+      {message && <p className="message">{message}</p>}
+      {items.map((l) => (
+        <div key={l.roomId} className="earn">
+          <p><b>{l.name}</b> {l.premium && `· 💎 ${l.price}`}</p>
+          <p className="hint">{l.startedAt ? "Started " + new Date(l.startedAt).toLocaleTimeString() : ""}</p>
+          <div className="chat">
+            <button onClick={() => end(l.roomId)}>End live</button>
+            <button onClick={() => ban(l.roomId)}>Ban</button>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+// Admin page with three tabs
+export default function Admin({ onClose }) {
+  const [tab, setTab] = useState("reports");
+  return (
+    <div className="live">
+      <div className="room-bar">
+        <h2>Admin</h2>
+        <button onClick={onClose}>Back</button>
+      </div>
+      <div className="tabs" role="tablist">
+        {[["reports", "Reports"], ["lives", "Live now"], ["payments", "Payments"]].map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "reports" && <Reports />}
+      {tab === "lives" && <Lives />}
+      {tab === "payments" && <Payments />}
     </div>
   );
 }

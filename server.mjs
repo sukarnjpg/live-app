@@ -76,6 +76,34 @@ const GIFTS = {
 // Simple chat spam protection: one message per 2 seconds per user
 const lastChat = new Map();
 
+// ---------- safety helpers ----------
+const REPORT_REASONS = ["sexual", "violence", "harassment", "scam", "minor", "other"];
+const lastReport = new Map();
+
+async function requireAdmin(req, res) {
+  const user = await getUser(req);
+  if (!user || !ADMIN_UIDS.includes(user.uid)) {
+    send(res, 403, { error: "Admins only" });
+    return null;
+  }
+  return user;
+}
+
+// Removes a live (and its chat/gift feed) from the app
+async function endLive(roomId) {
+  await db.recursiveDelete(db.collection("lives").doc(roomId));
+}
+
+// Bans or unbans an account: can't log in, tokens stop working, live removed
+async function setBan(uid, banned) {
+  await db.collection("users").doc(uid).set({ banned }, { merge: true });
+  await adminAuth.updateUser(uid, { disabled: banned });
+  if (banned) {
+    await adminAuth.revokeRefreshTokens(uid);
+    await endLive(uid);
+  }
+}
+
 // ---------- website files (the built app in /dist) ----------
 const DIST = path.resolve("dist");
 const TYPES = {
@@ -116,7 +144,8 @@ async function getUser(req) {
   const header = req.headers.authorization || "";
   if (!header.startsWith("Bearer ")) return null;
   try {
-    return await adminAuth.verifyIdToken(header.slice(7));
+    // true = also reject tokens of banned (disabled / revoked) accounts
+    return await adminAuth.verifyIdToken(header.slice(7), true);
   } catch {
     return null;
   }
@@ -139,6 +168,9 @@ http.createServer(async (req, res) => {
       if (isHost) {
         // You can only broadcast in your own room
         if (channel !== user.uid) return send(res, 403, { error: "Not your room" });
+        const me = (await db.collection("users").doc(user.uid).get()).data() || {};
+        if (me.banned) return send(res, 403, { error: "This account is suspended" });
+        if (!me.ageConfirmed) return send(res, 403, { error: "Please confirm you are 18 or older first" });
       } else if (channel !== user.uid) {
         const live = await db.collection("lives").doc(channel).get();
         if (!live.exists) return send(res, 404, { error: "This live has ended" });
@@ -406,6 +438,103 @@ http.createServer(async (req, res) => {
 
       const { status, ...body } = result;
       return send(res, status, body);
+    }
+
+    // Report a live
+    if (url.pathname === "/api/report" && req.method === "POST") {
+      const user = await getUser(req);
+      if (!user) return send(res, 401, { error: "Please log in" });
+      const { roomId, reason, note } = await readBody(req);
+      if (!roomId || roomId === user.uid) return send(res, 400, { error: "Invalid report" });
+      if (!REPORT_REASONS.includes(reason)) return send(res, 400, { error: "Please choose a reason" });
+
+      const now = Date.now();
+      if (now - (lastReport.get(user.uid) || 0) < 15000) {
+        return send(res, 429, { error: "Please wait a moment before reporting again" });
+      }
+      lastReport.set(user.uid, now);
+
+      const [live, creator] = await Promise.all([
+        db.collection("lives").doc(roomId).get(),
+        db.collection("users").doc(roomId).get(),
+      ]);
+      // One report per person per creator (a new one replaces the old)
+      await db.collection("reports").doc(`${roomId}_${user.uid}`).set({
+        roomId,
+        creatorName: creator.data()?.name || live.data()?.name || "Unknown",
+        reporter: user.uid,
+        reason,
+        note: String(note || "").slice(0, 300),
+        status: "open",
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      return send(res, 200, { ok: true });
+    }
+
+    // Admin: open reports, grouped by creator
+    if (url.pathname === "/api/admin/reports" && req.method === "GET") {
+      if (!(await requireAdmin(req, res))) return;
+      const snap = await db.collection("reports").where("status", "==", "open").get();
+      const groups = {};
+      for (const d of snap.docs) {
+        const r = d.data();
+        const g = (groups[r.roomId] ??= { roomId: r.roomId, creatorName: r.creatorName, count: 0, reasons: {}, notes: [], latest: 0 });
+        g.count++;
+        g.reasons[r.reason] = (g.reasons[r.reason] || 0) + 1;
+        if (r.note && g.notes.length < 3) g.notes.push(r.note);
+        g.latest = Math.max(g.latest, r.createdAt?.toMillis?.() ?? 0);
+      }
+      const list = Object.values(groups).sort((a, b) => b.count - a.count);
+      const liveNow = await Promise.all(list.map((g) => db.collection("lives").doc(g.roomId).get()));
+      list.forEach((g, i) => (g.live = liveNow[i].exists));
+      return send(res, 200, { reports: list });
+    }
+
+    // Admin: act on all open reports about one creator
+    if (url.pathname === "/api/admin/reports/resolve" && req.method === "POST") {
+      const admin = await requireAdmin(req, res);
+      if (!admin) return;
+      const { roomId, action } = await readBody(req);
+      if (!roomId || !["dismiss", "end", "ban"].includes(action)) return send(res, 400, { error: "Invalid action" });
+      if (ADMIN_UIDS.includes(roomId)) return send(res, 400, { error: "Can't act on an admin" });
+
+      if (action === "end") await endLive(roomId);
+      if (action === "ban") await setBan(roomId, true);
+
+      const open = await db.collection("reports").where("roomId", "==", roomId).where("status", "==", "open").get();
+      const batch = db.batch();
+      open.docs.forEach((d) =>
+        batch.update(d.ref, { status: action === "dismiss" ? "dismissed" : "actioned", action, decidedBy: admin.uid, decidedAt: FieldValue.serverTimestamp() })
+      );
+      await batch.commit();
+      return send(res, 200, { ok: true });
+    }
+
+    // Admin: everyone live right now
+    if (url.pathname === "/api/admin/lives" && req.method === "GET") {
+      if (!(await requireAdmin(req, res))) return;
+      const snap = await db.collection("lives").get();
+      const lives = snap.docs.map((d) => ({
+        roomId: d.id, name: d.data().name, premium: !!d.data().premium, price: d.data().price || 0,
+        startedAt: d.data().startedAt?.toMillis?.() ?? null,
+      }));
+      return send(res, 200, { lives });
+    }
+
+    // Admin: end a live, ban or unban an account
+    if (url.pathname === "/api/admin/live/end" && req.method === "POST") {
+      if (!(await requireAdmin(req, res))) return;
+      const { roomId } = await readBody(req);
+      if (!roomId) return send(res, 400, { error: "roomId is required" });
+      await endLive(roomId);
+      return send(res, 200, { ok: true });
+    }
+    if (url.pathname === "/api/admin/ban" && req.method === "POST") {
+      if (!(await requireAdmin(req, res))) return;
+      const { uid, ban } = await readBody(req);
+      if (!uid || ADMIN_UIDS.includes(uid)) return send(res, 400, { error: "Invalid account" });
+      await setBan(uid, ban !== false);
+      return send(res, 200, { ok: true });
     }
 
     // Payout settings (shown in the wallet)

@@ -41,9 +41,49 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
   const [gifts, setGifts] = useState({});
   const [feed, setFeed] = useState([]);
   const [giftError, setGiftError] = useState("");
+  const [ended, setEnded] = useState(false);
+  const [showReport, setShowReport] = useState(false);
+  const [reason, setReason] = useState("");
+  const [reportNote, setReportNote] = useState("");
+  const [reportMsg, setReportMsg] = useState("");
   const [chatText, setChatText] = useState("");
   const [chatError, setChatError] = useState("");
   const [joinedAt] = useState(() => Date.now());
+
+  // If this live disappears (creator ended it, or a moderator removed it), leave gracefully
+  useEffect(() => {
+    let seen = false;
+    return onSnapshot(doc(db, "lives", roomId), (snap) => {
+      if (snap.exists()) seen = true;
+      else if (seen) setEnded(true);
+    }, () => {});
+  }, [roomId]);
+
+  const exitRef = useRef(onExit);
+  exitRef.current = onExit;
+  useEffect(() => {
+    if (!ended) return;
+    setMessage(mode === "host" ? "A moderator ended your live." : "This live has ended.");
+    if (mode === "host") {
+      const t = setTimeout(() => exitRef.current(), 3000);
+      return () => clearTimeout(t);
+    }
+  }, [ended, mode]);
+
+  async function submitReport() {
+    setReportMsg("");
+    if (!reason) return setReportMsg("Please choose a reason.");
+    const { status, data } = await api("/api/report", {
+      method: "POST",
+      body: JSON.stringify({ roomId, reason, note: reportNote }),
+    });
+    if (status === 200) {
+      setReportMsg("Thank you. Our team will review this.");
+      setTimeout(() => setShowReport(false), 1800);
+    } else {
+      setReportMsg(data.error || "Could not send the report.");
+    }
+  }
 
   // Gift catalogue (for viewers)
   useEffect(() => {
@@ -181,8 +221,43 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
     <div className="live room">
       <div className="room-bar">
         <span className="room-name">{mode === "host" ? "Your live" : host.name}</span>
-        <button onClick={onExit}>{mode === "host" ? "End live" : "Leave"}</button>
+        <div className="bar-actions">
+          {mode === "viewer" && (
+            <button onClick={() => { setShowReport(true); setReportMsg(""); }} aria-label="Report this live">⚑ Report</button>
+          )}
+          <button onClick={onExit}>{mode === "host" ? "End live" : "Leave"}</button>
+        </div>
       </div>
+
+      {showReport && (
+        <div className="sheet" role="dialog" aria-label="Report this live">
+          <h3>Report this live</h3>
+          {[
+            ["sexual", "Nudity or sexual content"],
+            ["violence", "Violence or self-harm"],
+            ["harassment", "Harassment or hate"],
+            ["scam", "Scam or spam"],
+            ["minor", "Someone under 18"],
+            ["other", "Something else"],
+          ].map(([value, label]) => (
+            <label key={value} className="opt">
+              <input type="radio" name="reason" checked={reason === value} onChange={() => setReason(value)} />
+              {label}
+            </label>
+          ))}
+          <input
+            value={reportNote}
+            maxLength={300}
+            placeholder="Add details (optional)"
+            onChange={(e) => setReportNote(e.target.value)}
+          />
+          <div className="chat">
+            <button onClick={submitReport}>Send report</button>
+            <button onClick={() => setShowReport(false)}>Cancel</button>
+          </div>
+          {reportMsg && <p className="message">{reportMsg}</p>}
+        </div>
+      )}
 
       {needsUnlock ? (
         <div className="unlock">

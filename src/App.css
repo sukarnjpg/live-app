@@ -324,3 +324,45 @@ input, select {
 }
 .history .plus { color: #7fe0a0; }
 .history .minus { color: #ff8fa8; }
+
+/* ---------- Safety: age gate, report sheet, admin tabs ---------- */
+.rules {
+  text-align: left; padding: 14px 16px; border-radius: 16px;
+  background: var(--surface); border: 1px solid var(--line);
+}
+.rules ul { margin: 6px 0; padding-left: 20px; }
+.rules p { margin: 6px 0 0; }
+.agree { display: flex; gap: 10px; text-align: left; align-items: flex-start; margin: 8px 0; }
+.agree input { width: 22px; height: 22px; margin-top: 2px; accent-color: var(--marigold); flex: none; }
+.login > button:disabled { opacity: 0.45; }
+.bar-actions { display: flex; gap: 8px; }
+.sheet {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 6;
+  padding: 18px 16px 20px; border-radius: 22px 22px 0 0;
+  background: var(--surface); border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.sheet .opt { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.sheet .opt input { accent-color: var(--marigold); width: 18px; height: 18px; }
+.sheet .chat button:first-child { background: var(--marigold); color: #2a1700; border: none; }
+.tabs { display: flex; gap: 8px; margin: 4px 0 14px; flex-wrap: wrap; }
+.tabs button.on { background: var(--marigold); color: #2a1700; border-color: var(--marigold); }
+.badge-inline {
+  display: inline-block; padding: 0 8px; border-radius: 999px;
+  background: var(--rose); color: #fff; font-size: 12px; font-weight: 700;
+}
+
+/* ---------- Host tools: switch free <-> premium during a live ---------- */
+.room .host-tools {
+  position: absolute; left: 10px; right: 10px; bottom: 64px; z-index: 3;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; border-radius: 16px;
+  background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(6px); color: #fff;
+}
+.host-tools .state { font-weight: 700; margin-right: auto; }
+.host-tools .state.premium { color: var(--violet); }
+.host-tools label { display: flex; align-items: center; gap: 6px; }
+.host-tools input[type="checkbox"] { accent-color: var(--violet); width: 18px; height: 18px; }
+.host-tools input[type="number"] { width: 72px; padding: 6px 8px; }
+.host-tools button { background: var(--violet); color: #fff; border: none; padding: 6px 14px; }
+.host-tools .hint { width: 100%; color: #ddd; }
