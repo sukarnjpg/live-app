@@ -9,6 +9,7 @@ import LiveRoom from "./LiveRoom";
 import Wallet from "./Wallet";
 import Admin from "./Admin";
 import Profile from "./Profile";
+import AgeGate from "./AgeGate";
 import { guessCountry } from "./countries";
 import "./App.css";
 
@@ -62,7 +63,11 @@ export default function App() {
           await updateDoc(ref, { country: guessCountry() });
         }
         // Keep the profile (and coin balance) updated live
-        stopProfile = onSnapshot(ref, (s) => setProfile(s.data()));
+        stopProfile = onSnapshot(
+          ref,
+          (s) => setProfile(s.data()),
+          (err) => setError("Could not load your profile: " + err.message)
+        );
       }
       } catch (err) {
         console.error(err);
@@ -81,7 +86,11 @@ export default function App() {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       console.error(err);
-      setError("Login failed: " + err.message);
+      setError(
+        err.code === "auth/user-disabled"
+          ? "This account has been suspended for breaking the community rules."
+          : "Login failed: " + err.message
+      );
     }
   }
 
@@ -129,6 +138,14 @@ export default function App() {
         {error && <p className="error">{error}</p>}
       </div>
     );
+  }
+
+  // Wait for the profile, then ask every new account to confirm they are 18+
+  if (!profile) {
+    return error ? <p className="error center">{error}</p> : <p className="center">Loading…</p>;
+  }
+  if (!profile.ageConfirmed) {
+    return <AgeGate uid={user.uid} onDecline={() => signOut(auth)} />;
   }
 
   return (
