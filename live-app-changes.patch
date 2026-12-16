@@ -1,0 +1,308 @@
+diff --git a/index.html b/index.html
+index b331feb..9718eb9 100644
+--- a/index.html
++++ b/index.html
+@@ -12,7 +12,7 @@
+       // If the app fails to start, show the error instead of a blank screen
+       function showStartError(msg) {
+         var root = document.getElementById("root");
+-        if (root && !root.hasChildNodes()) {
++        if (root && (!root.hasChildNodes() || root.querySelector(".splash"))) {
+           root.innerHTML =
+             '<div style="font-family:system-ui;padding:24px;color:#f6eef9;background:#170d22;min-height:100vh">' +
+             "<h2>App failed to start</h2><p>Send this message to support:</p>" +
+@@ -23,9 +23,22 @@
+       window.addEventListener("error", function (e) { showStartError(String(e.message || e.error)); });
+       window.addEventListener("unhandledrejection", function (e) { showStartError(String(e.reason && e.reason.message || e.reason)); });
+     </script>
++    <style>
++      .splash { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column;
++        align-items: center; justify-content: center; gap: 24px; background: #170d22; color: #b9a6c9;
++        font-family: system-ui, sans-serif; }
++      .splash-logo { width: 96px; height: 96px; border-radius: 22px; object-fit: contain;
++        animation: splash-pulse 1.4s ease-in-out infinite; }
++      .splash-spinner { width: 30px; height: 30px; border: 3px solid rgba(255,255,255,.2);
++        border-top-color: #ffb224; border-radius: 50%; animation: splash-spin .8s linear infinite; }
++      .splash-label { margin: 0; font-size: 15px; }
++      @keyframes splash-spin { to { transform: rotate(360deg); } }
++      @keyframes splash-pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.08); opacity: .8; } }
++      @media (prefers-reduced-motion: reduce) { .splash-logo, .splash-spinner { animation: none; } }
++    </style>
+   </head>
+   <body style="margin:0;background:#170d22">
+-    <div id="root"></div>
++    <div id="root"><div class="splash"><img class="splash-logo" src="/icon-192.png" alt=""><div class="splash-spinner"></div></div></div>
+     <script type="module" src="/src/main.jsx"></script>
+   </body>
+ </html>
+diff --git a/server.mjs b/server.mjs
+index e56f6ac..dd8d974 100644
+--- a/server.mjs
++++ b/server.mjs
+@@ -137,14 +137,39 @@ const TYPES = {
+   ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
+   ".ico": "image/x-icon", ".json": "application/json", ".woff2": "font/woff2",
+   ".webmanifest": "application/manifest+json",
++  ".webm": "video/webm", ".mp4": "video/mp4", ".mov": "video/quicktime", ".gif": "image/gif",
+ };
+ 
+-function serveApp(url, res) {
++function serveApp(url, req, res) {
+   if (!existsSync(DIST)) return false;
+-  let file = path.join(DIST, decodeURIComponent(url.pathname));
+-  if (!file.startsWith(DIST)) return false;
++  let file;
++  try { file = path.join(DIST, decodeURIComponent(url.pathname)); } catch { return false; }
++  if (file !== DIST && !file.startsWith(DIST + path.sep)) return false;
+   if (!existsSync(file) || statSync(file).isDirectory()) file = path.join(DIST, "index.html");
+-  res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
++
++  const size = statSync(file).size;
++  const type = TYPES[path.extname(file)] || "application/octet-stream";
++
++  // Videos need "Range" support or Safari/iPhone will not play them
++  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
++  if (range) {
++    let start = range[1] === "" ? size - Number(range[2]) : Number(range[1]);
++    let end = range[1] === "" || range[2] === "" ? size - 1 : Number(range[2]);
++    end = Math.min(end, size - 1);
++    if (!(start >= 0) || start > end) {
++      res.writeHead(416, { "Content-Range": `bytes */${size}` });
++      res.end();
++      return true;
++    }
++    res.writeHead(206, {
++      "Content-Type": type, "Accept-Ranges": "bytes",
++      "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": end - start + 1,
++    });
++    createReadStream(file, { start, end }).pipe(res);
++    return true;
++  }
++
++  res.writeHead(200, { "Content-Type": type, "Accept-Ranges": "bytes", "Content-Length": size });
+   createReadStream(file).pipe(res);
+   return true;
+ }
+@@ -929,7 +954,7 @@ http.createServer(async (req, res) => {
+     }
+ 
+     // Anything that isn't /api is the app itself
+-    if (req.method === "GET" && !url.pathname.startsWith("/api/") && serveApp(url, res)) return;
++    if (req.method === "GET" && !url.pathname.startsWith("/api/") && serveApp(url, req, res)) return;
+ 
+     send(res, 404, { error: "Not found" });
+   } catch (err) {
+diff --git a/src/App.css b/src/App.css
+index 62fa9d7..b484d8e 100644
+--- a/src/App.css
++++ b/src/App.css
+@@ -427,3 +427,33 @@ input, select {
+ .glist img { width: 42px; height: 56px; object-fit: cover; border-radius: 8px; overflow: hidden; flex: none; }
+ .glist .who { flex: 1; font-weight: 600; }
+ .glist .who .hint { display: block; font-weight: 400; }
++
++/* ---------- Gift animations ---------- */
++.room .gift-overlay {
++  position: absolute; inset: 0; z-index: 5;
++  display: grid; place-items: center;
++  pointer-events: none;
++}
++.gift-overlay video { width: min(70%, 320px); aspect-ratio: 1; object-fit: contain; }
++.gift-from {
++  position: absolute; bottom: 30%;
++  padding: 4px 14px; border-radius: 999px;
++  background: rgba(155, 92, 255, 0.85); color: #fff;
++  font-weight: 600; font-size: 14px;
++  animation: giftFrom 2.6s ease-out both;
++}
++.gift-emoji-fly { font-size: 96px; animation: giftFly 2.4s ease-out both; }
++@keyframes giftFly {
++  0%   { transform: translateY(120px) scale(0.3); opacity: 0; }
++  20%  { transform: translateY(0) scale(1.2); opacity: 1; }
++  70%  { transform: translateY(-20px) scale(1); opacity: 1; }
++  100% { transform: translateY(-120px) scale(0.8); opacity: 0; }
++}
++@keyframes giftFrom {
++  0%, 10% { opacity: 0; transform: translateY(10px); }
++  25%, 80% { opacity: 1; transform: none; }
++  100% { opacity: 0; }
++}
++@media (prefers-reduced-motion: reduce) {
++  .gift-emoji-fly, .gift-from { animation-duration: 0.01s; }
++}
+diff --git a/src/App.jsx b/src/App.jsx
+index 048d8b4..c232018 100644
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -10,6 +10,7 @@ import Wallet from "./Wallet";
+ import Admin from "./Admin";
+ import Profile from "./Profile";
+ import AgeGate from "./AgeGate";
++import Splash from "./Splash";
+ import GalleryView from "./GalleryView";
+ import { guessCountry } from "./countries";
+ import "./App.css";
+@@ -24,6 +25,7 @@ export default function App() {
+   const [showProfile, setShowProfile] = useState(false);
+   const [galleryId, setGalleryId] = useState(null);
+   const [isAdmin, setIsAdmin] = useState(false);
++  const [signingIn, setSigningIn] = useState(false);
+ 
+   // Ask the server if this user is an admin (to show the Admin button)
+   useEffect(() => {
+@@ -84,6 +86,7 @@ export default function App() {
+ 
+   async function login() {
+     setError("");
++    setSigningIn(true);
+     try {
+       await signInWithPopup(auth, googleProvider);
+     } catch (err) {
+@@ -93,16 +96,21 @@ export default function App() {
+           ? "This account has been suspended for breaking the community rules."
+           : "Login failed: " + err.message
+       );
++    } finally {
++      setSigningIn(false);
+     }
+   }
+ 
+   async function loginAsGuest() {
+     setError("");
++    setSigningIn(true);
+     try {
+       await signInAnonymously(auth);
+     } catch (err) {
+       console.error(err);
+       setError("Guest login failed: " + err.message);
++    } finally {
++      setSigningIn(false);
+     }
+   }
+ 
+@@ -128,9 +136,10 @@ export default function App() {
+     }
+   }
+ 
+-  if (loading) return <p className="center">Loading…</p>;
++  if (loading) return <Splash />;
+ 
+   if (!user) {
++    if (signingIn) return <Splash label="Signing you in…" />;
+     return (
+       <div className="login">
+         <h1>Live app</h1>
+@@ -144,7 +153,7 @@ export default function App() {
+ 
+   // Wait for the profile, then ask every new account to confirm they are 18+
+   if (!profile) {
+-    return error ? <p className="error center">{error}</p> : <p className="center">Loading…</p>;
++    return error ? <p className="error center">{error}</p> : <Splash label="Setting things up…" />;
+   }
+   if (!profile.ageConfirmed) {
+     return <AgeGate uid={user.uid} onDecline={() => signOut(auth)} />;
+diff --git a/src/GiftOverlay.jsx b/src/GiftOverlay.jsx
+new file mode 100644
+index 0000000..8b2e879
+--- /dev/null
++++ b/src/GiftOverlay.jsx
+@@ -0,0 +1,37 @@
++import { useEffect, useState } from "react";
++
++// Plays one gift animation at a time. Files live in /public/gifts/<giftId>.webm (+ .mov for iPhone).
++// Without a file the gift flies up as a big emoji instead.
++export default function GiftOverlay({ queue, onDone }) {
++  const current = queue[0];
++  const [failedId, setFailedId] = useState(null);
++  const failed = failedId === current?.id;
++
++  // safety: a broken file never blocks the queue
++  useEffect(() => {
++    if (!current) return;
++    const t = setTimeout(() => onDone(current.id), 6000);
++    return () => clearTimeout(t);
++  }, [current, onDone]);
++
++  if (!current) return null;
++  const file = `/gifts/${current.gift}`;
++
++  return (
++    <div className="gift-overlay" key={current.id}>
++      {!failed ? (
++        <video autoPlay muted playsInline onEnded={() => onDone(current.id)}>
++          <source src={`${file}.mov`} type='video/quicktime; codecs="hvc1"' />
++          <source src={`${file}.webm`} type="video/webm" onError={() => setFailedId(current.id)} />
++        </video>
++      ) : (
++        <div className="gift-emoji-fly" onAnimationEnd={() => onDone(current.id)}>
++          {current.emoji}
++        </div>
++      )}
++      <div className="gift-from">
++        {current.fromName} sent {current.emoji} {current.giftName}
++      </div>
++    </div>
++  );
++}
+diff --git a/src/LiveRoom.jsx b/src/LiveRoom.jsx
+index b9276ca..7f21021 100644
+--- a/src/LiveRoom.jsx
++++ b/src/LiveRoom.jsx
+@@ -1,10 +1,11 @@
+-import { useEffect, useRef, useState } from "react";
++import { useCallback, useEffect, useRef, useState } from "react";
+ import AgoraRTC from "agora-rtc-sdk-ng";
+ import {
+   doc, setDoc, updateDoc, deleteDoc, serverTimestamp,
+   collection, query, orderBy, limit, onSnapshot,
+ } from "firebase/firestore";
+ import { auth, db } from "./firebase";
++import GiftOverlay from "./GiftOverlay";
+ 
+ const APP_ID = import.meta.env.VITE_AGORA_APP_ID;
+ 
+@@ -40,6 +41,9 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
+   const [attempt, setAttempt] = useState(0); // bump to retry after unlocking
+   const [gifts, setGifts] = useState({});
+   const [feed, setFeed] = useState([]);
++  const [giftQueue, setGiftQueue] = useState([]);
++  const seenGifts = useRef(new Set());
++  const finishGift = useCallback((id) => setGiftQueue((q) => q.filter((g) => g.id !== id)), []);
+   const [giftError, setGiftError] = useState("");
+   const [ended, setEnded] = useState(false);
+   const [showReport, setShowReport] = useState(false);
+@@ -158,6 +162,11 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
+         .filter((e) => (e.createdAt?.toMillis?.() ?? Date.now()) >= joinedAt - 5000)
+         .reverse();
+       setFeed(items);
++
++      // queue an animation for each gift we haven't played yet
++      const fresh = items.filter((e) => e.type === "gift" && !seenGifts.current.has(e.id));
++      fresh.forEach((e) => seenGifts.current.add(e.id));
++      if (fresh.length) setGiftQueue((q) => [...q, ...fresh].slice(-5));
+     }, () => {});
+   }, [roomId, joinedAt]);
+ 
+@@ -362,6 +371,7 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
+               ))}
+             </ul>
+           )}
++          <GiftOverlay queue={giftQueue} onDone={finishGift} />
+         </div>
+       )}
+       {message && <p className="message">{message}</p>}
+diff --git a/src/Splash.jsx b/src/Splash.jsx
+new file mode 100644
+index 0000000..d98dd82
+--- /dev/null
++++ b/src/Splash.jsx
+@@ -0,0 +1,9 @@
++export default function Splash({ label = "" }) {
++  return (
++    <div className="splash" role="status" aria-live="polite">
++      <img className="splash-logo" src="/icon-192.png" alt="" />
++      <div className="splash-spinner" />
++      {label && <p className="splash-label">{label}</p>}
++    </div>
++  );
++}

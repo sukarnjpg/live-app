@@ -12,7 +12,7 @@
       // If the app fails to start, show the error instead of a blank screen
       function showStartError(msg) {
         var root = document.getElementById("root");
-        if (root && !root.hasChildNodes()) {
+        if (root && (!root.hasChildNodes() || root.querySelector(".splash"))) {
           root.innerHTML =
             '<div style="font-family:system-ui;padding:24px;color:#f6eef9;background:#170d22;min-height:100vh">' +
             "<h2>App failed to start</h2><p>Send this message to support:</p>" +
@@ -23,9 +23,22 @@
       window.addEventListener("error", function (e) { showStartError(String(e.message || e.error)); });
       window.addEventListener("unhandledrejection", function (e) { showStartError(String(e.reason && e.reason.message || e.reason)); });
     </script>
+    <style>
+      .splash { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 24px; background: #170d22; color: #b9a6c9;
+        font-family: system-ui, sans-serif; }
+      .splash-logo { width: 96px; height: 96px; border-radius: 22px; object-fit: contain;
+        animation: splash-pulse 1.4s ease-in-out infinite; }
+      .splash-spinner { width: 30px; height: 30px; border: 3px solid rgba(255,255,255,.2);
+        border-top-color: #ffb224; border-radius: 50%; animation: splash-spin .8s linear infinite; }
+      .splash-label { margin: 0; font-size: 15px; }
+      @keyframes splash-spin { to { transform: rotate(360deg); } }
+      @keyframes splash-pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.08); opacity: .8; } }
+      @media (prefers-reduced-motion: reduce) { .splash-logo, .splash-spinner { animation: none; } }
+    </style>
   </head>
   <body style="margin:0;background:#170d22">
-    <div id="root"></div>
+    <div id="root"><div class="splash"><img class="splash-logo" src="/icon-192.png" alt=""><div class="splash-spinner"></div></div></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

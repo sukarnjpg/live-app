@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AgoraRTC from "agora-rtc-sdk-ng";
 import {
   doc, setDoc, updateDoc, deleteDoc, serverTimestamp,
   collection, query, orderBy, limit, onSnapshot,
 } from "firebase/firestore";
 import { auth, db } from "./firebase";
+import GiftOverlay from "./GiftOverlay";
 
 const APP_ID = import.meta.env.VITE_AGORA_APP_ID;
 
@@ -40,6 +41,9 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
   const [attempt, setAttempt] = useState(0); // bump to retry after unlocking
   const [gifts, setGifts] = useState({});
   const [feed, setFeed] = useState([]);
+  const [giftQueue, setGiftQueue] = useState([]);
+  const seenGifts = useRef(new Set());
+  const finishGift = useCallback((id) => setGiftQueue((q) => q.filter((g) => g.id !== id)), []);
   const [giftError, setGiftError] = useState("");
   const [ended, setEnded] = useState(false);
   const [showReport, setShowReport] = useState(false);
@@ -158,6 +162,11 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
         .filter((e) => (e.createdAt?.toMillis?.() ?? Date.now()) >= joinedAt - 5000)
         .reverse();
       setFeed(items);
+
+      // queue an animation for each gift we haven't played yet
+      const fresh = items.filter((e) => e.type === "gift" && !seenGifts.current.has(e.id));
+      fresh.forEach((e) => seenGifts.current.add(e.id));
+      if (fresh.length) setGiftQueue((q) => [...q, ...fresh].slice(-5));
     }, () => {});
   }, [roomId, joinedAt]);
 
@@ -362,6 +371,7 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
               ))}
             </ul>
           )}
+          <GiftOverlay queue={giftQueue} onDone={finishGift} />
         </div>
       )}
       {message && <p className="message">{message}</p>}

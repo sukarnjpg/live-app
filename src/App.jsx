@@ -10,6 +10,7 @@ import Wallet from "./Wallet";
 import Admin from "./Admin";
 import Profile from "./Profile";
 import AgeGate from "./AgeGate";
+import Splash from "./Splash";
 import GalleryView from "./GalleryView";
 import { guessCountry } from "./countries";
 import "./App.css";
@@ -24,6 +25,7 @@ export default function App() {
   const [showProfile, setShowProfile] = useState(false);
   const [galleryId, setGalleryId] = useState(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
 
   // Ask the server if this user is an admin (to show the Admin button)
   useEffect(() => {
@@ -84,6 +86,7 @@ export default function App() {
 
   async function login() {
     setError("");
+    setSigningIn(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
@@ -93,16 +96,21 @@ export default function App() {
           ? "This account has been suspended for breaking the community rules."
           : "Login failed: " + err.message
       );
+    } finally {
+      setSigningIn(false);
     }
   }
 
   async function loginAsGuest() {
     setError("");
+    setSigningIn(true);
     try {
       await signInAnonymously(auth);
     } catch (err) {
       console.error(err);
       setError("Guest login failed: " + err.message);
+    } finally {
+      setSigningIn(false);
     }
   }
 
@@ -128,9 +136,10 @@ export default function App() {
     }
   }
 
-  if (loading) return <p className="center">Loading…</p>;
+  if (loading) return <Splash />;
 
   if (!user) {
+    if (signingIn) return <Splash label="Signing you in…" />;
     return (
       <div className="login">
         <h1>Live app</h1>
@@ -144,7 +153,7 @@ export default function App() {
 
   // Wait for the profile, then ask every new account to confirm they are 18+
   if (!profile) {
-    return error ? <p className="error center">{error}</p> : <p className="center">Loading…</p>;
+    return error ? <p className="error center">{error}</p> : <Splash label="Setting things up…" />;
   }
   if (!profile.ageConfirmed) {
     return <AgeGate uid={user.uid} onDecline={() => signOut(auth)} />;

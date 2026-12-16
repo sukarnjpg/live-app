@@ -427,3 +427,33 @@ input, select {
 .glist img { width: 42px; height: 56px; object-fit: cover; border-radius: 8px; overflow: hidden; flex: none; }
 .glist .who { flex: 1; font-weight: 600; }
 .glist .who .hint { display: block; font-weight: 400; }
+
+/* ---------- Gift animations ---------- */
+.room .gift-overlay {
+  position: absolute; inset: 0; z-index: 5;
+  display: grid; place-items: center;
+  pointer-events: none;
+}
+.gift-overlay video { width: min(70%, 320px); aspect-ratio: 1; object-fit: contain; }
+.gift-from {
+  position: absolute; bottom: 30%;
+  padding: 4px 14px; border-radius: 999px;
+  background: rgba(155, 92, 255, 0.85); color: #fff;
+  font-weight: 600; font-size: 14px;
+  animation: giftFrom 2.6s ease-out both;
+}
+.gift-emoji-fly { font-size: 96px; animation: giftFly 2.4s ease-out both; }
+@keyframes giftFly {
+  0%   { transform: translateY(120px) scale(0.3); opacity: 0; }
+  20%  { transform: translateY(0) scale(1.2); opacity: 1; }
+  70%  { transform: translateY(-20px) scale(1); opacity: 1; }
+  100% { transform: translateY(-120px) scale(0.8); opacity: 0; }
+}
+@keyframes giftFrom {
+  0%, 10% { opacity: 0; transform: translateY(10px); }
+  25%, 80% { opacity: 1; transform: none; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gift-emoji-fly, .gift-from { animation-duration: 0.01s; }
+}

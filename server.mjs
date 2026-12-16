@@ -137,14 +137,39 @@ const TYPES = {
   ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
   ".ico": "image/x-icon", ".json": "application/json", ".woff2": "font/woff2",
   ".webmanifest": "application/manifest+json",
+  ".webm": "video/webm", ".mp4": "video/mp4", ".mov": "video/quicktime", ".gif": "image/gif",
 };
 
-function serveApp(url, res) {
+function serveApp(url, req, res) {
   if (!existsSync(DIST)) return false;
-  let file = path.join(DIST, decodeURIComponent(url.pathname));
-  if (!file.startsWith(DIST)) return false;
+  let file;
+  try { file = path.join(DIST, decodeURIComponent(url.pathname)); } catch { return false; }
+  if (file !== DIST && !file.startsWith(DIST + path.sep)) return false;
   if (!existsSync(file) || statSync(file).isDirectory()) file = path.join(DIST, "index.html");
-  res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
+
+  const size = statSync(file).size;
+  const type = TYPES[path.extname(file)] || "application/octet-stream";
+
+  // Videos need "Range" support or Safari/iPhone will not play them
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
+  if (range) {
+    let start = range[1] === "" ? size - Number(range[2]) : Number(range[1]);
+    let end = range[1] === "" || range[2] === "" ? size - 1 : Number(range[2]);
+    end = Math.min(end, size - 1);
+    if (!(start >= 0) || start > end) {
+      res.writeHead(416, { "Content-Range": `bytes */${size}` });
+      res.end();
+      return true;
+    }
+    res.writeHead(206, {
+      "Content-Type": type, "Accept-Ranges": "bytes",
+      "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": end - start + 1,
+    });
+    createReadStream(file, { start, end }).pipe(res);
+    return true;
+  }
+
+  res.writeHead(200, { "Content-Type": type, "Accept-Ranges": "bytes", "Content-Length": size });
   createReadStream(file).pipe(res);
   return true;
 }
@@ -929,7 +954,7 @@ http.createServer(async (req, res) => {
     }
 
     // Anything that isn't /api is the app itself
-    if (req.method === "GET" && !url.pathname.startsWith("/api/") && serveApp(url, res)) return;
+    if (req.method === "GET" && !url.pathname.startsWith("/api/") && serveApp(url, req, res)) return;
 
     send(res, 404, { error: "Not found" });
   } catch (err) {
