@@ -33,6 +33,8 @@ const HISTORY_LABELS = {
   gift_sent: "Gift sent",
   premium_earning: "Premium viewer",
   gift_received: "Gift received",
+  gallery_entry: "Gallery unlocked",
+  gallery_earning: "Gallery sale",
 };
 
 function when(ts) {

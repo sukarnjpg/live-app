@@ -10,6 +10,7 @@ import Wallet from "./Wallet";
 import Admin from "./Admin";
 import Profile from "./Profile";
 import AgeGate from "./AgeGate";
+import GalleryView from "./GalleryView";
 import { guessCountry } from "./countries";
 import "./App.css";
 
@@ -21,6 +22,7 @@ export default function App() {
   const [showWallet, setShowWallet] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [galleryId, setGalleryId] = useState(null);
   const [isAdmin, setIsAdmin] = useState(false);
 
   // Ask the server if this user is an admin (to show the Admin button)
@@ -163,8 +165,23 @@ export default function App() {
         <button onClick={() => signOut(auth)}>Log out</button>
       </header>
       {error && <p className="error center">{error}</p>}
-      {showProfile ? (
-        <Profile uid={user.uid} profile={profile} isGuest={user.isAnonymous} onClose={() => setShowProfile(false)} />
+      {galleryId ? (
+        <GalleryView
+          gid={galleryId}
+          uid={user.uid}
+          isGuest={user.isAnonymous}
+          coins={profile?.coins ?? 0}
+          onClose={() => setGalleryId(null)}
+          onOpenWallet={() => { setGalleryId(null); setShowWallet(true); }}
+        />
+      ) : showProfile ? (
+        <Profile
+          uid={user.uid}
+          profile={profile}
+          isGuest={user.isAnonymous}
+          onClose={() => setShowProfile(false)}
+          onOpenGallery={(id) => { setShowProfile(false); setGalleryId(id); }}
+        />
       ) : showAdmin ? (
         <Admin onClose={() => setShowAdmin(false)} />
       ) : showWallet ? (
@@ -182,12 +199,16 @@ export default function App() {
           mode={room.mode}
           roomId={room.roomId}
           host={room.host}
+          uid={user.uid}
+          isGuest={user.isAnonymous}
           coins={profile?.coins ?? 0}
           onExit={() => setRoom(null)}
           onOpenWallet={() => setShowWallet(true)}
         />
       ) : (
         <Home
+          onOpenGallery={setGalleryId}
+          uid={user.uid}
           isGuest={user.isAnonymous}
           myCountry={profile?.country}
           onGoLive={({ premium, price }) =>
@@ -196,7 +217,7 @@ export default function App() {
               roomId: user.uid,
               host: {
                 name: profile?.name, photo: profile?.photo, thumb: profile?.thumb,
-                country: profile?.country, premium, price,
+                country: profile?.country, followers: profile?.followers || 0, premium, price,
               },
             })
           }

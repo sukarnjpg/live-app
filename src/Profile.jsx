@@ -1,13 +1,26 @@
-import { useState } from "react";
-import { doc, updateDoc } from "firebase/firestore";
+import { useEffect, useState } from "react";
+import { collection, doc, onSnapshot, query, updateDoc, where } from "firebase/firestore";
 import { db } from "./firebase";
 import { resizeImage } from "./imageUtils";
 import { COUNTRIES, flag } from "./countries";
+import GalleryCreate from "./GalleryCreate";
 
-export default function Profile({ uid, profile, isGuest, onClose }) {
+export default function Profile({ uid, profile, isGuest, onClose, onOpenGallery }) {
   const [name, setName] = useState(profile?.name || "");
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [mine, setMine] = useState([]);
+  const [creating, setCreating] = useState(false);
+
+  // My galleries
+  useEffect(() => {
+    if (isGuest) return;
+    return onSnapshot(
+      query(collection(db, "galleries"), where("owner", "==", uid)),
+      (snap) => setMine(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      () => {}
+    );
+  }, [uid, isGuest]);
 
   async function save(fields, label) {
     setBusy(label);
@@ -101,6 +114,36 @@ export default function Profile({ uid, profile, isGuest, onClose }) {
       </label>
 
       {message && <p className="message">{message}</p>}
+
+      {!isGuest && (
+        <div className="my-galleries">
+          <div className="room-bar">
+            <h3>My galleries</h3>
+            {!creating && <button onClick={() => setCreating(true)}>+ New gallery</button>}
+          </div>
+          {creating && (
+            <GalleryCreate
+              onCancel={() => setCreating(false)}
+              onDone={(id) => { setCreating(false); onOpenGallery(id); }}
+            />
+          )}
+          {mine.length === 0 && !creating && (
+            <p className="hint">Share photos with your followers. Make them free, or lock them behind coins.</p>
+          )}
+          <ul className="glist">
+            {mine.map((g) => (
+              <li key={g.id}>
+                <img src={g.tiny} alt="" className={g.price > 0 ? "blurred" : ""} />
+                <span className="who">
+                  {g.title}
+                  <span className="hint"> {g.price > 0 ? `🔒 ${g.price}` : "Free"} · 📷 {g.photoCount}{g.unlocks ? ` · ${g.unlocks} unlocks` : ""}</span>
+                </span>
+                <button onClick={() => onOpenGallery(g.id)}>Open</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

@@ -167,7 +167,59 @@ function Lives() {
   );
 }
 
-// Admin page with three tabs
+function Galleries() {
+  const [items, setItems] = useState([]);
+  const [message, setMessage] = useState("Loading…");
+
+  async function load() {
+    try {
+      const d = await api("/api/admin/galleries");
+      setItems(d.galleries);
+      setMessage(d.galleries.length ? "" : "No galleries yet.");
+    } catch (err) {
+      setMessage(err.message);
+    }
+  }
+  useEffect(() => { load(); }, []);
+
+  async function remove(id) {
+    if (!window.confirm("Delete this gallery for everyone?")) return;
+    try {
+      await api("/api/gallery/delete", { galleryId: id });
+      load();
+    } catch (err) {
+      setMessage(err.message);
+    }
+  }
+  async function ban(uid) {
+    if (!window.confirm("Ban this account? They can no longer log in.")) return;
+    try {
+      await api("/api/admin/ban", { uid, ban: true });
+      load();
+    } catch (err) {
+      setMessage(err.message);
+    }
+  }
+
+  return (
+    <>
+      <button onClick={load}>Refresh</button>
+      {message && <p className="message">{message}</p>}
+      {items.map((g) => (
+        <div key={g.id} className="earn">
+          <p><b>{g.title}</b> · {g.ownerName}</p>
+          <p className="hint">{g.price > 0 ? `🔒 ${g.price} coins` : "Free"} · 📷 {g.photoCount} · {g.unlocks} unlocks</p>
+          <div className="chat">
+            <button onClick={() => remove(g.id)}>Delete gallery</button>
+            <button onClick={() => ban(g.owner)}>Ban owner</button>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+// Admin page with tabs
 export default function Admin({ onClose }) {
   const [tab, setTab] = useState("reports");
   return (
@@ -177,7 +229,7 @@ export default function Admin({ onClose }) {
         <button onClick={onClose}>Back</button>
       </div>
       <div className="tabs" role="tablist">
-        {[["reports", "Reports"], ["lives", "Live now"], ["payments", "Payments"]].map(([id, label]) => (
+        {[["reports", "Reports"], ["lives", "Live now"], ["galleries", "Galleries"], ["payments", "Payments"]].map(([id, label]) => (
           <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
             {label}
           </button>
@@ -185,6 +237,7 @@ export default function Admin({ onClose }) {
       </div>
       {tab === "reports" && <Reports />}
       {tab === "lives" && <Lives />}
+      {tab === "galleries" && <Galleries />}
       {tab === "payments" && <Payments />}
     </div>
   );

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { collection, onSnapshot } from "firebase/firestore";
 import { auth, db } from "./firebase";
 import { COUNTRIES, countryName, flag } from "./countries";
+import Galleries from "./Galleries";
 
 const STALE_AFTER = 90 * 1000; // hide lives with no signal for 90s
 
@@ -28,10 +29,14 @@ function LiveCard({ l, onWatch }) {
   );
 }
 
-export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch }) {
+export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch, onOpenGallery }) {
   const [lives, setLives] = useState([]);
   const [following, setFollowing] = useState([]);
-  const [tab, setTab] = useState("all"); // all | following | premium
+  const [tab, setTabState] = useState(() => sessionStorage.getItem("homeTab") || "all"); // all | following | premium | galleries
+  const setTab = (t) => {
+    setTabState(t);
+    try { sessionStorage.setItem("homeTab", t); } catch { /* ignore */ }
+  };
   const [filter, setFilter] = useState(null); // null = not chosen yet → use my country
   const [now, setNow] = useState(Date.now());
   const [premium, setPremium] = useState(false);
@@ -79,7 +84,7 @@ export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch }) {
   return (
     <div className="live">
       <div className="room-bar">
-        <h2>{tab === "premium" ? "Premium lives" : tab === "following" ? "Following" : "Live now"}</h2>
+        <h2>{{ premium: "Premium lives", following: "Following", galleries: "Galleries" }[tab] || "Live now"}</h2>
         {isGuest ? (
           <span className="hint">Sign in with Google to go live</span>
         ) : (
@@ -119,6 +124,9 @@ export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch }) {
         <button role="tab" aria-selected={tab === "premium"} className={tab === "premium" ? "on" : ""} onClick={() => setTab("premium")}>
           💎 Premium
         </button>
+        <button role="tab" aria-selected={tab === "galleries"} className={tab === "galleries" ? "on" : ""} onClick={() => setTab("galleries")}>
+          🖼 Galleries
+        </button>
       </div>
 
       {showCountry && (
@@ -142,6 +150,13 @@ export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch }) {
         ) : (
           <div className="grid">{allList.map((l) => <LiveCard key={l.id} l={l} onWatch={onWatch} />)}</div>
         ))}
+
+      {tab === "galleries" && (
+        <>
+          <p className="hint">Photo collections from creators. Free ones open instantly, locked ones need coins.</p>
+          <Galleries country={country} onOpen={onOpenGallery} onClearCountry={() => setFilter("ALL")} />
+        </>
+      )}
 
       {tab === "premium" && (
         <>

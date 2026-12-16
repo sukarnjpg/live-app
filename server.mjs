@@ -83,6 +83,25 @@ function liveSession(l) {
 }
 const lastPremiumSwitch = new Map();
 
+const lastGalleryCreate = new Map();
+function isJpegDataUrl(x, maxLen) {
+  return typeof x === "string" && x.startsWith("data:image/jpeg;base64,") && x.length <= maxLen;
+}
+
+// Creators must be signed in with Google and have confirmed they are 18+
+async function requireCreator(req, res) {
+  const user = await getUser(req);
+  if (!user) { send(res, 401, { error: "Please log in" }); return null; }
+  if (user.firebase?.sign_in_provider === "anonymous") {
+    send(res, 403, { error: "Sign in with Google to create galleries" });
+    return null;
+  }
+  const me = (await db.collection("users").doc(user.uid).get()).data() || {};
+  if (me.banned) { send(res, 403, { error: "This account is suspended" }); return null; }
+  if (!me.ageConfirmed) { send(res, 403, { error: "Please confirm you are 18 or older first" }); return null; }
+  return { user, me };
+}
+
 // ---------- safety helpers ----------
 const REPORT_REASONS = ["sexual", "violence", "harassment", "scam", "minor", "other"];
 const lastReport = new Map();
@@ -522,11 +541,157 @@ http.createServer(async (req, res) => {
       return send(res, status, body);
     }
 
+    // ================= Photo galleries =================
+    // Create an empty gallery (free or locked by coins). The price can't be changed later.
+    if (url.pathname === "/api/gallery/create" && req.method === "POST") {
+      const ctx = await requireCreator(req, res);
+      if (!ctx) return;
+      const { user, me } = ctx;
+      const { title, price, cover, tiny } = await readBody(req);
+      const t = String(title || "").trim().slice(0, 60);
+      const cost = Number(price || 0);
+      if (!t) return send(res, 400, { error: "Please add a title" });
+      if (!Number.isInteger(cost) || cost < 0 || cost > 10000) return send(res, 400, { error: "Price must be 0 to 10,000 coins" });
+      if (!isJpegDataUrl(tiny, 6000)) return send(res, 400, { error: "Missing preview picture" });
+      if (cost === 0 && !isJpegDataUrl(cover, 80000)) return send(res, 400, { error: "Missing cover picture" });
+
+      const now = Date.now();
+      if (now - (lastGalleryCreate.get(user.uid) || 0) < 5000) return send(res, 429, { error: "Please wait a few seconds" });
+      lastGalleryCreate.set(user.uid, now);
+
+      const mine = await db.collection("galleries").where("owner", "==", user.uid).count().get();
+      if (mine.data().count >= 20) return send(res, 400, { error: "You can have up to 20 galleries" });
+
+      const ref = db.collection("galleries").doc();
+      await ref.set({
+        owner: user.uid, ownerName: me.name || "", country: me.country || "",
+        title: t, price: cost, photoCount: 0, unlocks: 0, tiny,
+        ...(cost === 0 ? { cover } : {}), // locked galleries only show a tiny blurred preview
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      return send(res, 200, { id: ref.id });
+    }
+
+    // Add one photo to your gallery
+    if (url.pathname === "/api/gallery/photo" && req.method === "POST") {
+      const ctx = await requireCreator(req, res);
+      if (!ctx) return;
+      const { galleryId, data } = await readBody(req);
+      if (!galleryId) return send(res, 400, { error: "galleryId is required" });
+      if (!isJpegDataUrl(data, 400000)) return send(res, 400, { error: "Photo is too large or not a JPEG" });
+
+      const ref = db.collection("galleries").doc(galleryId);
+      const result = await db.runTransaction(async (t) => {
+        const g = await t.get(ref);
+        if (!g.exists || g.data().owner !== ctx.user.uid) return { status: 403, error: "Not your gallery" };
+        const count = g.data().photoCount || 0;
+        if (count >= 40) return { status: 400, error: "A gallery can hold up to 40 photos" };
+        t.set(ref.collection("photos").doc(), { data, order: Date.now(), createdAt: FieldValue.serverTimestamp() });
+        t.update(ref, { photoCount: count + 1 });
+        return { status: 200, ok: true, photoCount: count + 1 };
+      });
+      const { status, ...body } = result;
+      return send(res, status, body);
+    }
+
+    // Remove one photo from your gallery
+    if (url.pathname === "/api/gallery/photo/delete" && req.method === "POST") {
+      const user = await getUser(req);
+      if (!user) return send(res, 401, { error: "Please log in" });
+      const { galleryId, photoId } = await readBody(req);
+      if (!galleryId || !photoId) return send(res, 400, { error: "Missing details" });
+      const ref = db.collection("galleries").doc(galleryId);
+      const result = await db.runTransaction(async (t) => {
+        const g = await t.get(ref);
+        if (!g.exists || g.data().owner !== user.uid) return { status: 403, error: "Not your gallery" };
+        const photoRef = ref.collection("photos").doc(photoId);
+        const p = await t.get(photoRef);
+        if (!p.exists) return { status: 404, error: "Photo not found" };
+        t.delete(photoRef);
+        t.update(ref, { photoCount: Math.max(0, (g.data().photoCount || 1) - 1) });
+        return { status: 200, ok: true };
+      });
+      const { status, ...body } = result;
+      return send(res, status, body);
+    }
+
+    // Delete a whole gallery (the owner, or an admin)
+    if (url.pathname === "/api/gallery/delete" && req.method === "POST") {
+      const user = await getUser(req);
+      if (!user) return send(res, 401, { error: "Please log in" });
+      const { galleryId } = await readBody(req);
+      if (!galleryId) return send(res, 400, { error: "galleryId is required" });
+      const ref = db.collection("galleries").doc(galleryId);
+      const g = await ref.get();
+      if (!g.exists) return send(res, 404, { error: "Gallery not found" });
+      if (g.data().owner !== user.uid && !ADMIN_UIDS.includes(user.uid)) return send(res, 403, { error: "Not allowed" });
+      await db.recursiveDelete(ref);
+      const acc = await db.collection("gallery_access").where("galleryId", "==", galleryId).get();
+      for (let i = 0; i < acc.docs.length; i += 400) {
+        const batch = db.batch();
+        acc.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+      return send(res, 200, { ok: true });
+    }
+
+    // Unlock a locked gallery with coins: viewer pays, creator earns
+    if (url.pathname === "/api/gallery/unlock" && req.method === "POST") {
+      const user = await getUser(req);
+      if (!user) return send(res, 401, { error: "Please log in" });
+      if (user.firebase?.sign_in_provider === "anonymous") {
+        return send(res, 403, { error: "Sign in with Google to unlock galleries" });
+      }
+      const { galleryId } = await readBody(req);
+      if (!galleryId) return send(res, 400, { error: "galleryId is required" });
+
+      const gRef = db.collection("galleries").doc(galleryId);
+      const viewerRef = db.collection("users").doc(user.uid);
+      const accessRef = db.collection("gallery_access").doc(`${user.uid}_${galleryId}`);
+
+      const result = await db.runTransaction(async (t) => {
+        const [g, viewer, access] = await Promise.all([t.get(gRef), t.get(viewerRef), t.get(accessRef)]);
+        if (!g.exists) return { status: 404, error: "Gallery not found" };
+        const gd = g.data();
+        if (gd.price === 0 || gd.owner === user.uid || access.exists) return { status: 200, ok: true, charged: 0 };
+        const coins = viewer.data()?.coins ?? 0;
+        if (coins < gd.price) return { status: 402, error: `Not enough coins. You need ${gd.price}, you have ${coins}.` };
+
+        t.update(viewerRef, { coins: FieldValue.increment(-gd.price) });
+        t.update(db.collection("users").doc(gd.owner), {
+          earnings: FieldValue.increment(gd.price),
+          earningsPaise: FieldValue.increment(gd.price * CREATOR_PAISE_PER_COIN),
+        });
+        t.set(accessRef, { viewer: user.uid, galleryId, paidAt: FieldValue.serverTimestamp() });
+        t.update(gRef, { unlocks: FieldValue.increment(1) });
+        t.set(db.collection("transactions").doc(), {
+          uid: user.uid, type: "gallery_entry", galleryId, coins: -gd.price, createdAt: FieldValue.serverTimestamp(),
+        });
+        t.set(db.collection("transactions").doc(), {
+          uid: gd.owner, type: "gallery_earning", galleryId, from: user.uid, coins: gd.price, createdAt: FieldValue.serverTimestamp(),
+        });
+        return { status: 200, ok: true, charged: gd.price };
+      });
+      const { status, ...body } = result;
+      return send(res, status, body);
+    }
+
+    // Admin: latest galleries (to remove inappropriate ones)
+    if (url.pathname === "/api/admin/galleries" && req.method === "GET") {
+      if (!(await requireAdmin(req, res))) return;
+      const snap = await db.collection("galleries").orderBy("createdAt", "desc").limit(100).get();
+      const galleries = snap.docs.map((d) => {
+        const g = d.data();
+        return { id: d.id, title: g.title, owner: g.owner, ownerName: g.ownerName, price: g.price, photoCount: g.photoCount, unlocks: g.unlocks || 0 };
+      });
+      return send(res, 200, { galleries });
+    }
+
     // Report a live
     if (url.pathname === "/api/report" && req.method === "POST") {
       const user = await getUser(req);
       if (!user) return send(res, 401, { error: "Please log in" });
-      const { roomId, reason, note } = await readBody(req);
+      const { roomId, reason, note, galleryId } = await readBody(req);
       if (!roomId || roomId === user.uid) return send(res, 400, { error: "Invalid report" });
       if (!REPORT_REASONS.includes(reason)) return send(res, 400, { error: "Please choose a reason" });
 
@@ -546,7 +711,8 @@ http.createServer(async (req, res) => {
         creatorName: creator.data()?.name || live.data()?.name || "Unknown",
         reporter: user.uid,
         reason,
-        note: String(note || "").slice(0, 300),
+        galleryId: galleryId ? String(galleryId).slice(0, 40) : null,
+        note: (galleryId ? `[Gallery ${String(galleryId).slice(0, 40)}] ` : "") + String(note || "").slice(0, 300),
         status: "open",
         createdAt: FieldValue.serverTimestamp(),
       });
