@@ -32,7 +32,7 @@ async function getToken(channel, role) {
 
 // mode: "host" or "viewer"; roomId: creator's user id
 // host: { name, photo, premium, price }
-export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWallet }) {
+export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onExit, onOpenWallet }) {
   const videoRef = useRef(null);
   const [message, setMessage] = useState("Connecting…");
   const [needsUnlock, setNeedsUnlock] = useState(false);
@@ -51,6 +51,8 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
   const [wantPremium, setWantPremium] = useState(!!host.premium);
   const [wantPrice, setWantPrice] = useState(host.price || 20);
   const [hostMsg, setHostMsg] = useState("");
+  const [followers, setFollowers] = useState(host.followers || 0);
+  const [isFollowing, setIsFollowing] = useState(false);
   const [chatText, setChatText] = useState("");
   const [chatError, setChatError] = useState("");
   const [joinedAt] = useState(() => Date.now());
@@ -67,6 +69,7 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
       const d = snap.data();
       setLivePremium(!!d.premium);
       setLivePrice(d.price || 0);
+      setFollowers(d.followers || 0);
       const session = d.premium ? (d.premiumSession ?? "start") : null;
       // A viewer is watching and the live just turned premium (or free): re-check access
       if (seen && mode === "viewer" && session !== lastSession) setAttempt((a) => a + 1);
@@ -74,6 +77,25 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
       lastSession = session;
     }, () => {});
   }, [roomId, mode]);
+
+  // Am I following this creator?
+  useEffect(() => {
+    if (mode !== "viewer" || isGuest || !uid) return;
+    return onSnapshot(doc(db, "users", uid, "following", roomId), (snap) => setIsFollowing(snap.exists()), () => {});
+  }, [mode, isGuest, uid, roomId]);
+
+  async function toggleFollow() {
+    if (isGuest) {
+      setMessage("Sign in with Google to follow creators.");
+      return;
+    }
+    const { status, data } = await api("/api/follow", {
+      method: "POST",
+      body: JSON.stringify({ creatorId: roomId, follow: !isFollowing }),
+    });
+    if (status === 200) setFollowers(data.followers);
+    else setMessage(data.error || "Could not update follow.");
+  }
 
   async function applyPremium() {
     setHostMsg("");
@@ -269,8 +291,16 @@ export default function LiveRoom({ mode, roomId, host, coins, onExit, onOpenWall
   return (
     <div className="live room">
       <div className="room-bar">
-        <span className="room-name">{mode === "host" ? "Your live" : host.name}</span>
+        <span className="room-name">
+          {mode === "host" ? "Your live" : host.name}
+          {followers > 0 && <span className="room-sub"> · 👥 {followers}</span>}
+        </span>
         <div className="bar-actions">
+          {mode === "viewer" && (
+            <button className={isFollowing ? "following" : "follow"} onClick={toggleFollow}>
+              {isFollowing ? "✓ Following" : "+ Follow"}
+            </button>
+          )}
           {mode === "viewer" && (
             <button onClick={() => { setShowReport(true); setReportMsg(""); }} aria-label="Report this live">⚑ Report</button>
           )}

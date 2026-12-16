@@ -480,6 +480,48 @@ http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
 
+    // Follow or unfollow a creator
+    if (url.pathname === "/api/follow" && req.method === "POST") {
+      const user = await getUser(req);
+      if (!user) return send(res, 401, { error: "Please log in" });
+      if (user.firebase?.sign_in_provider === "anonymous") {
+        return send(res, 403, { error: "Sign in with Google to follow creators" });
+      }
+      const { creatorId, follow } = await readBody(req);
+      if (!creatorId || creatorId === user.uid) return send(res, 400, { error: "Invalid creator" });
+
+      const creatorRef = db.collection("users").doc(creatorId);
+      const followRef = db.collection("users").doc(user.uid).collection("following").doc(creatorId);
+
+      const result = await db.runTransaction(async (t) => {
+        const [creator, existing] = await Promise.all([t.get(creatorRef), t.get(followRef)]);
+        if (!creator.exists || creator.data().banned) return { status: 404, error: "Creator not found" };
+        const c = creator.data();
+        let count = c.followers || 0;
+
+        if (follow && !existing.exists) {
+          count += 1;
+          t.set(followRef, {
+            name: c.name || "", photo: c.photo || "", country: c.country || "",
+            createdAt: FieldValue.serverTimestamp(),
+          });
+          t.update(creatorRef, { followers: count });
+        } else if (!follow && existing.exists) {
+          count = Math.max(0, count - 1);
+          t.delete(followRef);
+          t.update(creatorRef, { followers: count });
+        }
+        return { status: 200, ok: true, following: !!follow, followers: count };
+      });
+
+      // Keep the number on their live card up to date (ignored if they aren't live)
+      if (result.status === 200) {
+        await db.collection("lives").doc(creatorId).update({ followers: result.followers }).catch(() => {});
+      }
+      const { status, ...body } = result;
+      return send(res, status, body);
+    }
+
     // Report a live
     if (url.pathname === "/api/report" && req.method === "POST") {
       const user = await getUser(req);

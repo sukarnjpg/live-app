@@ -1,12 +1,37 @@
 import { useEffect, useState } from "react";
-import { collection, onSnapshot, query, where } from "firebase/firestore";
-import { db } from "./firebase";
+import { collection, onSnapshot } from "firebase/firestore";
+import { auth, db } from "./firebase";
 import { COUNTRIES, countryName, flag } from "./countries";
 
 const STALE_AFTER = 90 * 1000; // hide lives with no signal for 90s
 
-export default function Home({ isGuest, myCountry, onGoLive, onWatch }) {
+async function unfollow(creatorId) {
+  const idToken = await auth.currentUser.getIdToken();
+  await fetch("/api/follow", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+    body: JSON.stringify({ creatorId, follow: false }),
+  });
+}
+
+function LiveCard({ l, onWatch }) {
+  return (
+    <button className="card" onClick={() => onWatch(l)}>
+      {l.thumb || l.photo ? <img src={l.thumb || l.photo} alt="" /> : <div className="avatar">{l.name?.[0]}</div>}
+      <span className="badge">LIVE</span>
+      {l.premium && <span className="badge premium">💎 {l.price}</span>}
+      <span className="card-name">
+        {flag(l.country)} {l.name}
+        {l.followers > 0 && <span className="card-sub">👥 {l.followers}</span>}
+      </span>
+    </button>
+  );
+}
+
+export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch }) {
   const [lives, setLives] = useState([]);
+  const [following, setFollowing] = useState([]);
+  const [tab, setTab] = useState("all"); // all | following | premium
   const [filter, setFilter] = useState(null); // null = not chosen yet → use my country
   const [now, setNow] = useState(Date.now());
   const [premium, setPremium] = useState(false);
@@ -14,14 +39,22 @@ export default function Home({ isGuest, myCountry, onGoLive, onWatch }) {
 
   const country = filter ?? myCountry ?? "ALL";
 
-  // Live list from Firestore (only the chosen country), updates instantly
+  // Everyone who is live, updates instantly
   useEffect(() => {
-    const ref = collection(db, "lives");
-    const q = country === "ALL" ? ref : query(ref, where("country", "==", country));
-    return onSnapshot(q, (snap) => {
+    return onSnapshot(collection(db, "lives"), (snap) => {
       setLives(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     });
-  }, [country]);
+  }, []);
+
+  // The creators I follow
+  useEffect(() => {
+    if (isGuest || !uid) return setFollowing([]);
+    return onSnapshot(
+      collection(db, "users", uid, "following"),
+      (snap) => setFollowing(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      () => {}
+    );
+  }, [uid, isGuest]);
 
   // Re-check every 15s so stale lives drop off
   useEffect(() => {
@@ -29,15 +62,24 @@ export default function Home({ isGuest, myCountry, onGoLive, onWatch }) {
     return () => clearInterval(t);
   }, []);
 
-  const active = lives.filter((l) => {
-    const seen = l.lastSeen?.toMillis?.() ?? now;
-    return now - seen < STALE_AFTER;
-  });
+  const active = lives.filter((l) => now - (l.lastSeen?.toMillis?.() ?? now) < STALE_AFTER);
+  const inCountry = (l) => country === "ALL" || l.country === country;
+
+  const allList = active.filter(inCountry);
+  const premiumList = active
+    .filter((l) => l.premium && inCountry(l))
+    .sort((a, b) => (b.followers || 0) - (a.followers || 0));
+  const followedIds = new Set(following.map((f) => f.id));
+  const followingLive = active.filter((l) => followedIds.has(l.id));
+  const liveIds = new Set(active.map((l) => l.id));
+  const followingOffline = following.filter((f) => !liveIds.has(f.id));
+
+  const showCountry = tab !== "following";
 
   return (
     <div className="live">
       <div className="room-bar">
-        <h2>Live now</h2>
+        <h2>{tab === "premium" ? "Premium lives" : tab === "following" ? "Following" : "Live now"}</h2>
         {isGuest ? (
           <span className="hint">Sign in with Google to go live</span>
         ) : (
@@ -67,40 +109,82 @@ export default function Home({ isGuest, myCountry, onGoLive, onWatch }) {
         )}
       </div>
 
-      <div className="filter">
-        <select value={country} onChange={(e) => setFilter(e.target.value)} aria-label="Country">
-          <option value="ALL">🌐 All countries</option>
-          {COUNTRIES.map((c) => (
-            <option key={c.code} value={c.code}>{flag(c.code)} {c.name}</option>
-          ))}
-        </select>
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === "all"} className={tab === "all" ? "on" : ""} onClick={() => setTab("all")}>
+          All
+        </button>
+        <button role="tab" aria-selected={tab === "following"} className={tab === "following" ? "on" : ""} onClick={() => setTab("following")}>
+          Following{followingLive.length > 0 && <span className="tab-count">{followingLive.length}</span>}
+        </button>
+        <button role="tab" aria-selected={tab === "premium"} className={tab === "premium" ? "on" : ""} onClick={() => setTab("premium")}>
+          💎 Premium
+        </button>
       </div>
 
-      {active.length === 0 && country !== "ALL" ? (
-        <p className="message">
-          No one is live in {countryName(country)} right now.{" "}
-          <button className="linkish" onClick={() => setFilter("ALL")}>See all countries</button>
-        </p>
-      ) : active.length === 0 ? (
-        <p className="message">
-          No one is live right now.{!isGuest && " Tap Go live to start the first stream."}
-        </p>
-      ) : (
-        <div className="grid">
-          {active.map((l) => (
-            <button key={l.id} className="card" onClick={() => onWatch(l)}>
-              {l.thumb || l.photo ? (
-                <img src={l.thumb || l.photo} alt="" />
-              ) : (
-                <div className="avatar">{l.name?.[0]}</div>
-              )}
-              <span className="badge">LIVE</span>
-              {l.premium && <span className="badge premium">💎 {l.price}</span>}
-              <span className="card-name">{flag(l.country)} {l.name}</span>
-            </button>
-          ))}
+      {showCountry && (
+        <div className="filter">
+          <select value={country} onChange={(e) => setFilter(e.target.value)} aria-label="Country">
+            <option value="ALL">🌐 All countries</option>
+            {COUNTRIES.map((c) => (
+              <option key={c.code} value={c.code}>{flag(c.code)} {c.name}</option>
+            ))}
+          </select>
         </div>
       )}
+
+      {tab === "all" &&
+        (allList.length === 0 ? (
+          <p className="message">
+            {country !== "ALL" ? `No one is live in ${countryName(country)} right now. ` : "No one is live right now. "}
+            {country !== "ALL" && <button className="linkish" onClick={() => setFilter("ALL")}>See all countries</button>}
+            {country === "ALL" && !isGuest && "Tap Go live to start the first stream."}
+          </p>
+        ) : (
+          <div className="grid">{allList.map((l) => <LiveCard key={l.id} l={l} onWatch={onWatch} />)}</div>
+        ))}
+
+      {tab === "premium" && (
+        <>
+          <p className="hint">Pay coins to enter. Creators here earn from every entry and gift.</p>
+          {premiumList.length === 0 ? (
+            <p className="message">
+              No premium lives {country !== "ALL" ? `in ${countryName(country)} ` : ""}right now.{" "}
+              {country !== "ALL" && <button className="linkish" onClick={() => setFilter("ALL")}>See all countries</button>}
+            </p>
+          ) : (
+            <div className="grid">{premiumList.map((l) => <LiveCard key={l.id} l={l} onWatch={onWatch} />)}</div>
+          )}
+        </>
+      )}
+
+      {tab === "following" &&
+        (isGuest ? (
+          <p className="message">Sign in with Google to follow creators and see when they go live.</p>
+        ) : following.length === 0 ? (
+          <p className="message">You aren’t following anyone yet. Open a live and tap “+ Follow”.</p>
+        ) : (
+          <>
+            {followingLive.length === 0 ? (
+              <p className="message">None of the creators you follow are live right now.</p>
+            ) : (
+              <div className="grid">{followingLive.map((l) => <LiveCard key={l.id} l={l} onWatch={onWatch} />)}</div>
+            )}
+            {followingOffline.length > 0 && (
+              <div className="offline">
+                <h3>Not live</h3>
+                <ul>
+                  {followingOffline.map((f) => (
+                    <li key={f.id}>
+                      {f.photo ? <img src={f.photo} alt="" /> : <span className="me-dot">{f.name?.[0]}</span>}
+                      <span className="who">{flag(f.country)} {f.name}</span>
+                      <button onClick={() => unfollow(f.id)}>Unfollow</button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        ))}
     </div>
   );
 }

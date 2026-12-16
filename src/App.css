@@ -366,3 +366,22 @@ input, select {
 .host-tools input[type="number"] { width: 72px; padding: 6px 8px; }
 .host-tools button { background: var(--violet); color: #fff; border: none; padding: 6px 14px; }
 .host-tools .hint { width: 100%; color: #ddd; }
+
+/* ---------- Tabs on Home, follow button, offline list ---------- */
+.tab-count {
+  display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 6px;
+  border-radius: 999px; background: var(--rose); color: #fff;
+  font-size: 12px; font-weight: 700; line-height: 20px; text-align: center;
+}
+.card-sub { margin-left: 8px; font-size: 12px; font-weight: 500; opacity: 0.85; }
+.room .room-sub { font-weight: 500; opacity: 0.85; }
+.room .bar-actions button.follow { background: var(--marigold); color: #2a1700; border: none; }
+.room .bar-actions button.following { background: rgba(0, 0, 0, 0.45); border-color: rgba(255, 255, 255, 0.4); }
+.offline { margin-top: 24px; }
+.offline ul { list-style: none; margin: 10px 0 0; padding: 0; }
+.offline li {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 0; border-bottom: 1px solid var(--line);
+}
+.offline li img, .offline li .me-dot { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; }
+.offline .who { flex: 1; font-weight: 600; }
