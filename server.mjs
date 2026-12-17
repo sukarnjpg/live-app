@@ -67,11 +67,31 @@ const MIN_PAYOUT_PAISE = 50000;      // creators can withdraw from ₹500
 
 // Gifts viewers can send during a live (price in coins). Change freely.
 const GIFTS = {
-  rose: { name: "Rose", emoji: "🌹", coins: 1 },
-  heart: { name: "Heart", emoji: "💖", coins: 5 },
-  star: { name: "Star", emoji: "🌟", coins: 20 },
-  crown: { name: "Crown", emoji: "👑", coins: 100 },
+  rose: { name: "Rose", emoji: "🌹", coins: 1, tier: "small" },
+  cucumber: { name: "Cucumber", emoji: "🥒", coins: 3, tier: "small" },
+  heart: { name: "Heart", emoji: "💖", coins: 5, tier: "small" },
+  chocolate: { name: "Chocolate", emoji: "🍫", coins: 10, tier: "small" },
+  star: { name: "Star", emoji: "🌟", coins: 20, tier: "medium" },
+  ring: { name: "Ring", emoji: "💍", coins: 30, tier: "medium" },
+  dress: { name: "Dress", emoji: "👗", coins: 40, tier: "medium" },
+  splash: { name: "Water splash", emoji: "🌊", coins: 50, tier: "medium", effect: "splash" },
+  teddy: { name: "Teddy bear", emoji: "🧸", coins: 80, tier: "medium" },
+  crown: { name: "Crown", emoji: "👑", coins: 100, tier: "big" },
+  car: { name: "Sports car", emoji: "🚗", coins: 250, tier: "big" },
+  rocket: { name: "Rocket", emoji: "🚀", coins: 500, tier: "big" },
 };
+
+// Gift spam protection: at most one gift every 0.7 seconds and 25 a minute per person
+const giftTimes = new Map();
+function giftRateOk(uid) {
+  const now = Date.now();
+  const recent = (giftTimes.get(uid) || []).filter((t) => now - t < 60000);
+  if (recent.length && now - recent[recent.length - 1] < 700) return false;
+  if (recent.length >= 25) return false;
+  recent.push(now);
+  giftTimes.set(uid, recent);
+  return true;
+}
 
 // Simple chat spam protection: one message per 2 seconds per user
 const lastChat = new Map();
@@ -137,39 +157,14 @@ const TYPES = {
   ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
   ".ico": "image/x-icon", ".json": "application/json", ".woff2": "font/woff2",
   ".webmanifest": "application/manifest+json",
-  ".webm": "video/webm", ".mp4": "video/mp4", ".mov": "video/quicktime", ".gif": "image/gif",
 };
 
-function serveApp(url, req, res) {
+function serveApp(url, res) {
   if (!existsSync(DIST)) return false;
-  let file;
-  try { file = path.join(DIST, decodeURIComponent(url.pathname)); } catch { return false; }
-  if (file !== DIST && !file.startsWith(DIST + path.sep)) return false;
+  let file = path.join(DIST, decodeURIComponent(url.pathname));
+  if (!file.startsWith(DIST)) return false;
   if (!existsSync(file) || statSync(file).isDirectory()) file = path.join(DIST, "index.html");
-
-  const size = statSync(file).size;
-  const type = TYPES[path.extname(file)] || "application/octet-stream";
-
-  // Videos need "Range" support or Safari/iPhone will not play them
-  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
-  if (range) {
-    let start = range[1] === "" ? size - Number(range[2]) : Number(range[1]);
-    let end = range[1] === "" || range[2] === "" ? size - 1 : Number(range[2]);
-    end = Math.min(end, size - 1);
-    if (!(start >= 0) || start > end) {
-      res.writeHead(416, { "Content-Range": `bytes */${size}` });
-      res.end();
-      return true;
-    }
-    res.writeHead(206, {
-      "Content-Type": type, "Accept-Ranges": "bytes",
-      "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": end - start + 1,
-    });
-    createReadStream(file, { start, end }).pipe(res);
-    return true;
-  }
-
-  res.writeHead(200, { "Content-Type": type, "Accept-Ranges": "bytes", "Content-Length": size });
+  res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
   createReadStream(file).pipe(res);
   return true;
 }
@@ -866,6 +861,7 @@ http.createServer(async (req, res) => {
       const { roomId, gift } = await readBody(req);
       const g = GIFTS[gift];
       if (!g) return send(res, 400, { error: "Unknown gift" });
+      if (!giftRateOk(user.uid)) return send(res, 429, { error: "Slow down a little. Gifts are limited to a few per second." });
       if (!roomId || roomId === user.uid) return send(res, 400, { error: "Invalid room" });
 
       const liveRef = db.collection("lives").doc(roomId);
@@ -893,6 +889,7 @@ http.createServer(async (req, res) => {
         });
         t.set(eventRef, {
           type: "gift", gift, emoji: g.emoji, giftName: g.name, coins: g.coins,
+          tier: g.tier, effect: g.effect || null,
           from: user.uid, fromName: v.name || "Someone",
           createdAt: FieldValue.serverTimestamp(),
         });
@@ -954,7 +951,7 @@ http.createServer(async (req, res) => {
     }
 
     // Anything that isn't /api is the app itself
-    if (req.method === "GET" && !url.pathname.startsWith("/api/") && serveApp(url, req, res)) return;
+    if (req.method === "GET" && !url.pathname.startsWith("/api/") && serveApp(url, res)) return;
 
     send(res, 404, { error: "Not found" });
   } catch (err) {

@@ -6,6 +6,7 @@
 //   node --env-file=.env seed-creators.mjs              (12 creators)
 //   node --env-file=.env seed-creators.mjs 6            (6 creators)
 //   node --env-file=.env seed-creators.mjs --chatter    (also post fake chat messages)
+//   node --env-file=.env seed-creators.mjs --gifts      (fake fans send gifts, so you can watch the animations)
 //   node --env-file=.env seed-creators.mjs --clean      (only remove leftovers)
 //
 // NOTE: this uses the same database as your online app, so the fake creators also show
@@ -18,6 +19,7 @@ import { getFirestore, Timestamp, FieldValue } from "firebase-admin/firestore";
 const args = process.argv.slice(2);
 const CLEAN_ONLY = args.includes("--clean");
 const CHATTER = args.includes("--chatter");
+const GIFTS_DEMO = args.includes("--gifts");
 
 const CREATORS = [
   { name: "Riya (test)", country: "IN", color: ["#ff3d6e", "#ffb224"] },
@@ -65,6 +67,13 @@ async function deleteByRange(collection, field) {
 }
 
 async function cleanup() {
+  // fake galleries (and who unlocked them)
+  const gs = await db.collection("galleries").where("owner", ">=", "fake-creator-").where("owner", "<", "fake-creator.").get();
+  for (const g of gs.docs) {
+    const acc = await db.collection("gallery_access").where("galleryId", "==", g.id).get();
+    await Promise.all(acc.docs.map((d) => d.ref.delete()));
+    await db.recursiveDelete(g.ref).catch(() => {});
+  }
   for (const id of ids) {
     await db.recursiveDelete(db.collection("lives").doc(id)).catch(() => {});
     await db.collection("users").doc(id).delete().catch(() => {});
@@ -104,6 +113,31 @@ for (let i = 0; i < COUNT; i++) {
   console.log(`  ✓ ${c.name.padEnd(16)} ${c.country}  ${c.premium ? "💎 premium " + c.premium + " coins" : "free"}`);
 }
 
+// A few fake photo galleries (free and locked), so you can test the Galleries tab
+const GALLERIES = [
+  { owner: 0, title: "Festival lights", price: 0, photos: 6 },
+  { owner: 1, title: "Behind the scenes", price: 30, photos: 8 },
+  { owner: 2, title: "Travel diary", price: 15, photos: 5 },
+  { owner: 3, title: "Morning walks", price: 0, photos: 4 },
+];
+for (const gdef of GALLERIES) {
+  if (gdef.owner >= COUNT) continue;
+  const c = CREATORS[gdef.owner];
+  const ref = db.collection("galleries").doc();
+  await ref.set({
+    owner: ids[gdef.owner], ownerName: c.name, country: c.country,
+    title: gdef.title, price: gdef.price, photoCount: gdef.photos, unlocks: 0,
+    tiny: svgDataUrl(24, 32, c.color, ""),
+    ...(gdef.price === 0 ? { cover: svgDataUrl(300, 400, c.color, "🖼") } : {}),
+    createdAt: Timestamp.now(),
+  });
+  for (let n = 0; n < gdef.photos; n++) {
+    const shade = [c.color[(n + 1) % 2], c.color[n % 2]];
+    await ref.collection("photos").add({ data: svgDataUrl(600, 800, shade, String(n + 1)), order: n, createdAt: Timestamp.now() });
+  }
+  console.log(`  🖼 ${gdef.title.padEnd(18)} by ${c.name}  ${gdef.price ? "🔒 " + gdef.price + " coins" : "free"}`);
+}
+
 // Keep them "live": the app hides lives with no signal for 90 seconds
 const heartbeat = setInterval(() => {
   for (const id of live) db.collection("lives").doc(id).update({ lastSeen: Timestamp.now() }).catch(() => {});
@@ -125,12 +159,40 @@ const chatter = CHATTER
     }, 4000)
   : null;
 
+// Fake gifts: only the gift notice is written (no coins move), just to show the animations
+const DEMO_GIFTS = [
+  { gift: "rose", emoji: "🌹", giftName: "Rose", coins: 1, tier: "small" },
+  { gift: "cucumber", emoji: "🥒", giftName: "Cucumber", coins: 3, tier: "small" },
+  { gift: "heart", emoji: "💖", giftName: "Heart", coins: 5, tier: "small" },
+  { gift: "star", emoji: "🌟", giftName: "Star", coins: 20, tier: "medium" },
+  { gift: "ring", emoji: "💍", giftName: "Ring", coins: 30, tier: "medium" },
+  { gift: "dress", emoji: "👗", giftName: "Dress", coins: 40, tier: "medium" },
+  { gift: "splash", emoji: "🌊", giftName: "Water splash", coins: 50, tier: "medium", effect: "splash" },
+  { gift: "crown", emoji: "👑", giftName: "Crown", coins: 100, tier: "big" },
+  { gift: "rocket", emoji: "🚀", giftName: "Rocket", coins: 500, tier: "big" },
+];
+const giftDemo = GIFTS_DEMO
+  ? setInterval(async () => {
+      const id = live[Math.floor(Math.random() * live.length)];
+      const ref = db.collection("lives").doc(id);
+      if (!(await ref.get()).exists) return;
+      const g = DEMO_GIFTS[Math.floor(Math.random() * DEMO_GIFTS.length)];
+      const n = 1 + Math.floor(Math.random() * 6);
+      await ref.collection("events").add({
+        type: "gift", ...g, effect: g.effect || null,
+        from: "fake-fan-" + n, fromName: "Fan " + n,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }, 5000)
+  : null;
+
 console.log("\nThey are live now. Open the app and look at 'Live now'.");
 console.log("Press Ctrl+C here to remove them.\n");
 
 async function stop() {
   clearInterval(heartbeat);
   if (chatter) clearInterval(chatter);
+  if (giftDemo) clearInterval(giftDemo);
   console.log("\nRemoving fake creators…");
   await cleanup();
   console.log("Done.");

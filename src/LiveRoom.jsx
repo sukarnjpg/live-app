@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AgoraRTC from "agora-rtc-sdk-ng";
 import {
   doc, setDoc, updateDoc, deleteDoc, serverTimestamp,
   collection, query, orderBy, limit, onSnapshot,
 } from "firebase/firestore";
 import { auth, db } from "./firebase";
-import GiftOverlay from "./GiftOverlay";
+import GiftAnimations from "./GiftAnimations";
 
 const APP_ID = import.meta.env.VITE_AGORA_APP_ID;
 
@@ -41,10 +41,8 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
   const [attempt, setAttempt] = useState(0); // bump to retry after unlocking
   const [gifts, setGifts] = useState({});
   const [feed, setFeed] = useState([]);
-  const [giftQueue, setGiftQueue] = useState([]);
-  const seenGifts = useRef(new Set());
-  const finishGift = useCallback((id) => setGiftQueue((q) => q.filter((g) => g.id !== id)), []);
   const [giftError, setGiftError] = useState("");
+  const [giftCooldown, setGiftCooldown] = useState(false);
   const [ended, setEnded] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [reason, setReason] = useState("");
@@ -162,11 +160,6 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
         .filter((e) => (e.createdAt?.toMillis?.() ?? Date.now()) >= joinedAt - 5000)
         .reverse();
       setFeed(items);
-
-      // queue an animation for each gift we haven't played yet
-      const fresh = items.filter((e) => e.type === "gift" && !seenGifts.current.has(e.id));
-      fresh.forEach((e) => seenGifts.current.add(e.id));
-      if (fresh.length) setGiftQueue((q) => [...q, ...fresh].slice(-5));
     }, () => {});
   }, [roomId, joinedAt]);
 
@@ -186,6 +179,9 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
   }
 
   async function sendGift(giftId) {
+    if (giftCooldown) return;
+    setGiftCooldown(true);
+    setTimeout(() => setGiftCooldown(false), 800);
     setGiftError("");
     const { status, data } = await api("/api/live/gift", {
       method: "POST",
@@ -361,6 +357,7 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
       ) : (
         <div className="stage">
           <div ref={videoRef} className="video" />
+          <GiftAnimations roomId={roomId} />
           {feed.length > 0 && (
             <ul className="feed">
               {feed.map((e) => (
@@ -371,7 +368,6 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
               ))}
             </ul>
           )}
-          <GiftOverlay queue={giftQueue} onDone={finishGift} />
         </div>
       )}
       {message && <p className="message">{message}</p>}
@@ -418,7 +414,13 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
       {mode === "viewer" && !needsUnlock && Object.keys(gifts).length > 0 && (
         <div className="gifts">
           {Object.entries(gifts).map(([id, g]) => (
-            <button key={id} className="gift" onClick={() => sendGift(id)} title={g.name}>
+            <button
+              key={id}
+              className={"gift" + (coins < g.coins ? " poor" : "")}
+              disabled={giftCooldown}
+              onClick={() => sendGift(id)}
+              title={`${g.name} (${g.coins} coins)`}
+            >
               <span className="gift-emoji">{g.emoji}</span>
               <span>🪙 {g.coins}</span>
             </button>
