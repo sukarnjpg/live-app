@@ -115,10 +115,10 @@ export default function Wallet({ coins, earnings = 0, earningsPaise = 0, country
         order_id: order.orderId,
         amount: order.amount,
         currency: "INR",
-        name: "Live app",
+        name: "Noxiva Live",
         description: `${order.coins} coins`,
         prefill: { name: user.displayName || "", email: user.email || "" },
-        theme: { color: "#ffb224" },
+        theme: { color: "#e6cb8f" },
         handler: async (response) => {
           try {
             const result = await api("/api/coins/verify", response);
@@ -164,7 +164,7 @@ export default function Wallet({ coins, earnings = 0, earningsPaise = 0, country
       <div className="store-balance">
         <span className="hint">Your coins</span>
         <span className="balance">🪙 {coins.toLocaleString("en-IN")}</span>
-        <span className="hint">Use coins to join premium lives and send gifts.</span>
+        <span className="hint">Coins pay for premium lives, locked galleries and gifts.</span>
       </div>
 
       {pending.map((t) => (

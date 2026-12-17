@@ -15,9 +15,17 @@ async function unfollow(creatorId) {
   });
 }
 
-function LiveCard({ l, onWatch }) {
+function Skeletons() {
   return (
-    <button className="card" onClick={() => onWatch(l)}>
+    <div className="grid" aria-hidden="true">
+      {Array.from({ length: 6 }, (_, i) => <div key={i} className="card sk" />)}
+    </div>
+  );
+}
+
+function LiveCard({ l, onWatch, i = 0 }) {
+  return (
+    <button className="card" style={{ "--i": i }} onClick={() => onWatch(l)}>
       {l.thumb || l.photo ? <img src={l.thumb || l.photo} alt="" /> : <div className="avatar">{l.name?.[0]}</div>}
       <span className="badge">LIVE</span>
       {l.premium && <span className="badge premium">💎 {l.price}</span>}
@@ -37,6 +45,7 @@ function LiveCard({ l, onWatch }) {
 
 export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch, onOpenGallery }) {
   const [lives, setLives] = useState([]);
+  const [loaded, setLoaded] = useState(false);
   const [following, setFollowing] = useState([]);
   const [tab, setTabState] = useState(() => sessionStorage.getItem("homeTab") || "all"); // all | following | premium | galleries
   const setTab = (t) => {
@@ -54,6 +63,7 @@ export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch, onOpe
   useEffect(() => {
     return onSnapshot(collection(db, "lives"), (snap) => {
       setLives(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setLoaded(true);
     });
   }, []);
 
@@ -146,7 +156,9 @@ export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch, onOpe
         </div>
       )}
 
-      {tab === "all" &&
+      {!loaded && (tab === "all" || tab === "premium") && <Skeletons />}
+
+      {loaded && tab === "all" &&
         (allList.length === 0 ? (
           <p className="message">
             {country !== "ALL" ? `No one is live in ${countryName(country)} right now. ` : "No one is live right now. "}
@@ -154,26 +166,26 @@ export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch, onOpe
             {country === "ALL" && !isGuest && "Tap Go live to start the first stream."}
           </p>
         ) : (
-          <div className="grid">{allList.map((l) => <LiveCard key={l.id} l={l} onWatch={onWatch} />)}</div>
+          <div className="grid">{allList.map((l, i) => <LiveCard key={l.id} i={i} l={l} onWatch={onWatch} />)}</div>
         ))}
 
       {tab === "galleries" && (
         <>
-          <p className="hint">Photo collections from creators. Free ones open instantly, locked ones need coins.</p>
+          <p className="hint">Photo sets from creators. Some are free, some cost coins to unlock.</p>
           <Galleries country={country} onOpen={onOpenGallery} onClearCountry={() => setFilter("ALL")} />
         </>
       )}
 
-      {tab === "premium" && (
+      {loaded && tab === "premium" && (
         <>
-          <p className="hint">Pay coins to enter. Creators here earn from every entry and gift.</p>
+          <p className="hint">Entry costs coins. Creators earn from every entry and gift.</p>
           {premiumList.length === 0 ? (
             <p className="message">
               No premium lives {country !== "ALL" ? `in ${countryName(country)} ` : ""}right now.{" "}
               {country !== "ALL" && <button className="linkish" onClick={() => setFilter("ALL")}>See all countries</button>}
             </p>
           ) : (
-            <div className="grid">{premiumList.map((l) => <LiveCard key={l.id} l={l} onWatch={onWatch} />)}</div>
+            <div className="grid">{premiumList.map((l, i) => <LiveCard key={l.id} i={i} l={l} onWatch={onWatch} />)}</div>
           )}
         </>
       )}
@@ -188,7 +200,7 @@ export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch, onOpe
             {followingLive.length === 0 ? (
               <p className="message">None of the creators you follow are live right now.</p>
             ) : (
-              <div className="grid">{followingLive.map((l) => <LiveCard key={l.id} l={l} onWatch={onWatch} />)}</div>
+              <div className="grid">{followingLive.map((l, i) => <LiveCard key={l.id} i={i} l={l} onWatch={onWatch} />)}</div>
             )}
             {followingOffline.length > 0 && (
               <div className="offline">
@@ -209,4 +221,3 @@ export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch, onOpe
     </div>
   );
 }
-  

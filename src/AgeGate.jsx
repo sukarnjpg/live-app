@@ -24,8 +24,8 @@ export default function AgeGate({ uid, onDecline }) {
 
   return (
     <div className="login">
-      <h1>Before you start</h1>
-      <p>Live video is for adults. Please confirm to continue.</p>
+      <h1>Confirm your age</h1>
+      <p>Noxiva Live is for adults only.</p>
 
       <div className="rules">
         <b>Community rules</b>
@@ -36,18 +36,18 @@ export default function AgeGate({ uid, onDecline }) {
           <li>No scams, spam or fake giveaways</li>
           <li>Never show or invite anyone under 18</li>
         </ul>
-        <p className="hint">Accounts that break these rules are removed.</p>
+        <p className="hint">We remove accounts that break these rules.</p>
       </div>
 
       <label className="agree">
         <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-        I am 18 years or older and I agree to follow the community rules.
+        I am 18 or older and I will follow these rules.
       </label>
 
       <button disabled={!agreed || busy} onClick={confirm}>
         {busy ? "Saving…" : "Continue"}
       </button>
-      <button className="link" onClick={onDecline}>I’m under 18 / Log out</button>
+      <button className="link" onClick={onDecline}>I’m under 18 (log out)</button>
       {error && <p className="error">{error}</p>}
     </div>
   );

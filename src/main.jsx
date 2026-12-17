@@ -15,9 +15,9 @@ class ErrorBoundary extends Component {
   render() {
     if (this.state.error) {
       return (
-        <div style={{ padding: 24, fontFamily: "system-ui", color: "#f6eef9" }}>
-          <h2>Something went wrong</h2>
-          <pre style={{ whiteSpace: "pre-wrap", background: "#241634", padding: 12, borderRadius: 8 }}>
+        <div style={{ padding: 24, fontFamily: "system-ui", color: "#f6efe6" }}>
+          <h2>Noxiva Live hit a problem</h2>
+          <pre style={{ whiteSpace: "pre-wrap", background: "#170b27", padding: 12, borderRadius: 8 }}>
             {String(this.state.error?.stack || this.state.error)}
           </pre>
           <button onClick={() => location.reload()}>Reload</button>
@@ -31,7 +31,9 @@ class ErrorBoundary extends Component {
 createRoot(document.getElementById("root")).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      <div data-app>
+        <App />
+      </div>
     </ErrorBoundary>
   </StrictMode>
 );

@@ -4,10 +4,10 @@ import { db } from "./firebase";
 import { flag, countryName } from "./countries";
 
 // A gallery card: free ones show the cover, locked ones a blurred preview
-export function GalleryCard({ g, onOpen }) {
+export function GalleryCard({ g, onOpen, i = 0 }) {
   const locked = g.price > 0;
   return (
-    <button className="card gcard" onClick={() => onOpen(g.id)}>
+    <button className="card gcard" style={{ "--i": i }} onClick={() => onOpen(g.id)}>
       <img src={locked ? g.tiny : g.cover || g.tiny} alt="" className={locked ? "blurred" : ""} />
       <span className={"badge gbadge" + (locked ? " locked" : " free")}>{locked ? `🔒 ${g.price}` : "FREE"}</span>
       <span className="card-name">
@@ -29,7 +29,13 @@ export default function Galleries({ country, onOpen, onClearCountry }) {
     return onSnapshot(q, (snap) => setItems(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), () => setItems([]));
   }, []);
 
-  if (items === null) return <p className="message">Loading…</p>;
+  if (items === null) {
+    return (
+      <div className="grid" aria-hidden="true">
+        {Array.from({ length: 6 }, (_, i) => <div key={i} className="card sk" />)}
+      </div>
+    );
+  }
   const list = items.filter((g) => g.photoCount > 0 && (country === "ALL" || g.country === country));
 
   if (list.length === 0) {
@@ -41,5 +47,5 @@ export default function Galleries({ country, onOpen, onClearCountry }) {
       </p>
     );
   }
-  return <div className="grid">{list.map((g) => <GalleryCard key={g.id} g={g} onOpen={onOpen} />)}</div>;
+  return <div className="grid">{list.map((g, i) => <GalleryCard key={g.id} i={i} g={g} onOpen={onOpen} />)}</div>;
 }

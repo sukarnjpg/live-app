@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Noxiva Live</title>
+    <meta name="description" content="Noxiva Live: live video from creators, with gifts, premium lives and photo galleries." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#0b0515" />
+    <link rel="icon" type="image/png" href="/favicon-64.png" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="preload" as="image" href="/noxiva-logo.webp" type="image/webp" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Hind:wght@400;500;600&display=swap" rel="stylesheet" />
+    <style>
+      /* Splash screen shown while the app downloads and starts */
+      html, body { margin: 0; background: #0b0515; }
+      .boot {
+        position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 18px;
+        background: radial-gradient(ellipse at 50% 38%, #1d0d33 0%, #0b0515 70%);
+      }
+      .boot-logo {
+        width: min(86vw, 480px); height: auto;
+        animation: bootIn 0.9s ease-out both, bootGlow 3.2s ease-in-out 0.9s infinite;
+      }
+      .boot-bar { width: min(46vw, 180px); height: 2px; border-radius: 2px; overflow: hidden; background: rgba(230, 203, 143, 0.18); }
+      .boot-bar i { display: block; width: 40%; height: 100%; background: #e6cb8f; animation: bootSweep 1.3s ease-in-out infinite; }
+      .boot-note { margin: 0; color: #b9a8c9; font: 14px/1.4 system-ui, sans-serif; }
+      @keyframes bootIn { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: scale(1); } }
+      @keyframes bootGlow { 50% { filter: drop-shadow(0 0 18px rgba(162, 77, 255, 0.45)); } }
+      @keyframes bootSweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) {
+        .boot-logo, .boot-bar i { animation: none; }
+      }
+    </style>
+    <script>
+      // If the app fails to start, show the error instead of a blank screen
+      function showStartError(msg) {
+        var root = document.getElementById("root");
+        if (root && !root.querySelector("[data-app]")) {
+          root.innerHTML =
+            '<div style="font-family:system-ui;padding:24px;color:#f6efe6;background:#0b0515;min-height:100vh">' +
+            "<h2>Noxiva Live could not start</h2><p>Send this message to support:</p>" +
+            '<pre style="white-space:pre-wrap;background:#170b27;padding:12px;border-radius:8px"></pre></div>';
+          root.querySelector("pre").textContent = msg;
+        }
+      }
+      window.addEventListener("error", function (e) { showStartError(String(e.message || e.error)); });
+      window.addEventListener("unhandledrejection", function (e) { showStartError(String((e.reason && e.reason.message) || e.reason)); });
+    </script>
+  </head>
+  <body>
+    <div id="root">
+      <div class="boot" role="status" aria-label="Loading Noxiva Live">
+        <img class="boot-logo" src="/noxiva-logo.webp" alt="Noxiva Live" width="1100" height="614" />
+        <div class="boot-bar" aria-hidden="true"><i></i></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

@@ -38,7 +38,7 @@ if (Object.values(REQUIRED).some((v) => !v)) {
 const PAYMENTS_ON = !!(RZP_KEY_ID && RZP_SECRET);
 // Manual UPI QR top-ups (India only)
 const UPI_ID = process.env.UPI_ID;
-const UPI_NAME = process.env.UPI_NAME || "Live app";
+const UPI_NAME = process.env.UPI_NAME || "Noxiva Live";
 const UPI_ON = !!UPI_ID;
 // Admins who can approve UPI top-ups (Firebase user ids, comma separated)
 const ADMIN_UIDS = (process.env.ADMIN_UIDS || "").split(",").map((x) => x.trim()).filter(Boolean);
