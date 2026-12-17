@@ -156,7 +156,7 @@ function Lives() {
       {items.map((l) => (
         <div key={l.roomId} className="earn">
           <p><b>{l.name}</b> {l.premium && `· 💎 ${l.price}`}</p>
-          <p className="hint">{l.startedAt ? "Started " + new Date(l.startedAt).toLocaleTimeString() : ""}</p>
+          <p className="hint">👁 {l.viewers || 0} watching{l.startedAt ? " · started " + new Date(l.startedAt).toLocaleTimeString() : ""}</p>
           <div className="chat">
             <button onClick={() => end(l.roomId)}>End live</button>
             <button onClick={() => ban(l.roomId)}>Ban</button>

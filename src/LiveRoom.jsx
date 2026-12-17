@@ -54,6 +54,8 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
   const [wantPrice, setWantPrice] = useState(host.price || 20);
   const [hostMsg, setHostMsg] = useState("");
   const [followers, setFollowers] = useState(host.followers || 0);
+  const [viewers, setViewers] = useState(0);
+  const [joined, setJoined] = useState(false); // viewer is really in the live (not on the unlock screen)
   const [isFollowing, setIsFollowing] = useState(false);
   const [chatText, setChatText] = useState("");
   const [chatError, setChatError] = useState("");
@@ -72,6 +74,7 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
       setLivePremium(!!d.premium);
       setLivePrice(d.price || 0);
       setFollowers(d.followers || 0);
+      setViewers(d.viewers || 0);
       const session = d.premium ? (d.premiumSession ?? "start") : null;
       // A viewer is watching and the live just turned premium (or free): re-check access
       if (seen && mode === "viewer" && session !== lastSession) setAttempt((a) => a + 1);
@@ -79,6 +82,19 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
       lastSession = session;
     }, () => {});
   }, [roomId, mode]);
+
+  // Tell the server every 25 seconds that I'm watching, so the viewer count is right
+  useEffect(() => {
+    if (mode !== "viewer" || !joined || ended) return;
+    const body = JSON.stringify({ roomId });
+    const ping = () => api("/api/live/ping", { method: "POST", body }).catch(() => {});
+    ping();
+    const t = setInterval(ping, 25000);
+    return () => {
+      clearInterval(t);
+      api("/api/live/leave", { method: "POST", body, keepalive: true }).catch(() => {});
+    };
+  }, [mode, joined, ended, roomId]);
 
   // Am I following this creator?
   useEffect(() => {
@@ -191,6 +207,7 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
   }
 
   useEffect(() => {
+    setJoined(false);
     let cancelled = false;
     let client = null;
     let tracks = [];
@@ -253,6 +270,7 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
         });
         client.on("token-privilege-did-expire", () => setAttempt((a) => a + 1));
         await client.join(APP_ID, roomId, token, null);
+        setJoined(true);
         setNeedsUnlock(false);
         setMessage("Waiting for the creator…");
       }
@@ -298,6 +316,7 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
       <div className="room-bar">
         <span className="room-name">
           {mode === "host" ? "Your live" : host.name}
+          <span className="room-sub" aria-label={`${viewers} watching`}> · 👁 {viewers}</span>
           {followers > 0 && <span className="room-sub"> · 👥 {followers}</span>}
         </span>
         <div className="bar-actions">

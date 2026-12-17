@@ -150,6 +150,44 @@ async function setBan(uid, banned) {
   }
 }
 
+// ---------- Viewer counts ----------
+// Who is watching is kept in memory. Only the final number is written to the database,
+// at most every 8 seconds per live, so it uses very little of your free database quota.
+const presence = new Map();        // roomId -> Map(uid -> time of last "I'm watching" ping)
+const presenceWritten = new Map(); // roomId -> { n, t } last number saved
+const lastPing = new Map();        // "uid:roomId" -> time
+const PRESENCE_TTL = 60 * 1000;    // no ping for 60 seconds = left
+
+function presenceCount(roomId) {
+  const m = presence.get(roomId);
+  if (!m) return 0;
+  const now = Date.now();
+  for (const [uid, t] of m) if (now - t > PRESENCE_TTL) m.delete(uid);
+  return m.size;
+}
+
+function maybeWriteViewers(roomId) {
+  const n = presenceCount(roomId);
+  const last = presenceWritten.get(roomId);
+  const now = Date.now();
+  if (last && (last.n === n || now - last.t < 8000)) return n;
+  presenceWritten.set(roomId, { n, t: now });
+  db.collection("lives").doc(roomId).update({ viewers: n }).catch(() => {}); // ignored if the live ended
+  return n;
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const roomId of [...presence.keys()]) {
+    const n = maybeWriteViewers(roomId);
+    if (n === 0 && presenceWritten.get(roomId)?.n === 0) {
+      presence.delete(roomId);
+      presenceWritten.delete(roomId);
+    }
+  }
+  for (const [key, t] of lastPing) if (now - t > PRESENCE_TTL) lastPing.delete(key);
+}, 15000);
+
 // ---------- website files (the built app in /dist) ----------
 const DIST = path.resolve("dist");
 const TYPES = {
@@ -707,6 +745,37 @@ http.createServer(async (req, res) => {
       return send(res, 200, { galleries });
     }
 
+    // Viewer heartbeat: "I am watching this live" (sent every 25 seconds by the app)
+    if (url.pathname === "/api/live/ping" && req.method === "POST") {
+      const user = await getUser(req);
+      if (!user) return send(res, 401, { error: "Please log in" });
+      const { roomId } = await readBody(req);
+      if (typeof roomId !== "string" || !roomId || roomId.length > 60 || roomId === user.uid) {
+        return send(res, 400, { error: "Invalid room" });
+      }
+      const key = `${user.uid}:${roomId}`;
+      const now = Date.now();
+      if (now - (lastPing.get(key) || 0) < 8000) return send(res, 200, { viewers: presenceCount(roomId) });
+      lastPing.set(key, now);
+      if (!presence.has(roomId) && presence.size >= 2000) return send(res, 429, { error: "Busy" });
+      if (!presence.has(roomId)) presence.set(roomId, new Map());
+      presence.get(roomId).set(user.uid, now);
+      return send(res, 200, { viewers: maybeWriteViewers(roomId) });
+    }
+
+    // Viewer left the live
+    if (url.pathname === "/api/live/leave" && req.method === "POST") {
+      const user = await getUser(req);
+      if (!user) return send(res, 401, { error: "Please log in" });
+      const { roomId } = await readBody(req);
+      if (typeof roomId === "string") {
+        presence.get(roomId)?.delete(user.uid);
+        lastPing.delete(`${user.uid}:${roomId}`);
+        maybeWriteViewers(roomId);
+      }
+      return send(res, 200, { ok: true });
+    }
+
     // Report a live
     if (url.pathname === "/api/report" && req.method === "POST") {
       const user = await getUser(req);
@@ -784,6 +853,7 @@ http.createServer(async (req, res) => {
       const snap = await db.collection("lives").get();
       const lives = snap.docs.map((d) => ({
         roomId: d.id, name: d.data().name, premium: !!d.data().premium, price: d.data().price || 0,
+        viewers: d.data().viewers || 0,
         startedAt: d.data().startedAt?.toMillis?.() ?? null,
       }));
       return send(res, 200, { lives });

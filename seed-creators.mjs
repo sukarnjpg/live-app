@@ -93,6 +93,7 @@ if (CLEAN_ONLY) {
 
 console.log(`Creating ${COUNT} fake creators…`);
 const live = ids.slice(0, COUNT);
+const counts = {}; // fake viewer numbers, drifting up and down
 for (let i = 0; i < COUNT; i++) {
   const c = CREATORS[i];
   const id = ids[i];
@@ -109,6 +110,7 @@ for (let i = 0; i < COUNT; i++) {
     name: c.name, photo, thumb, country: c.country,
     premium: !!c.premium, price: c.premium || 0,
     startedAt: Timestamp.now(), lastSeen: Timestamp.now(),
+    viewers: (counts[id] = 3 + Math.floor(Math.random() * 60)),
   });
   console.log(`  ✓ ${c.name.padEnd(16)} ${c.country}  ${c.premium ? "💎 premium " + c.premium + " coins" : "free"}`);
 }
@@ -140,7 +142,10 @@ for (const gdef of GALLERIES) {
 
 // Keep them "live": the app hides lives with no signal for 90 seconds
 const heartbeat = setInterval(() => {
-  for (const id of live) db.collection("lives").doc(id).update({ lastSeen: Timestamp.now() }).catch(() => {});
+  for (const id of live) db.collection("lives").doc(id).update({
+      lastSeen: Timestamp.now(),
+      viewers: (counts[id] = Math.min(90, Math.max(1, counts[id] + Math.floor(Math.random() * 7) - 3))),
+    }).catch(() => {});
 }, 30000);
 
 const LINES = ["Hello! 👋", "Nice stream 🔥", "Where are you from?", "Love this 😍", "Sing a song please 🎶",

@@ -23,7 +23,13 @@ function LiveCard({ l, onWatch }) {
       {l.premium && <span className="badge premium">💎 {l.price}</span>}
       <span className="card-name">
         {flag(l.country)} {l.name}
-        {l.followers > 0 && <span className="card-sub">👥 {l.followers}</span>}
+        {(l.viewers > 0 || l.followers > 0) && (
+          <span className="card-sub">
+            {l.viewers > 0 && `👁 ${l.viewers}`}
+            {l.viewers > 0 && l.followers > 0 && " · "}
+            {l.followers > 0 && `👥 ${l.followers}`}
+          </span>
+        )}
       </span>
     </button>
   );
@@ -203,3 +209,4 @@ export default function Home({ uid, isGuest, myCountry, onGoLive, onWatch, onOpe
     </div>
   );
 }
+  
