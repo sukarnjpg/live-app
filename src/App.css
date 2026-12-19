@@ -593,3 +593,31 @@ button:active:not(:disabled) { transform: scale(0.97); }
   .view, .card, .boot-logo, .boot-bar i, .card.sk { animation: none; }
   button, .card, .card img { transition: none; }
 }
+
+/* ---------- Spacing in the top bar ---------- */
+.topbar { gap: 12px; }
+.topbar .brand { margin-right: 4px; padding-right: 14px; border-right: 1px solid var(--line); line-height: 1.2; }
+.topbar .me { padding-left: 2px; gap: 10px; }
+
+/* ---------- Hide chat, "X joined" pop-ups ---------- */
+.room .bar-actions button.chat-toggle { background: rgba(0, 0, 0, 0.45); border-color: rgba(255, 255, 255, 0.25); color: #fff; }
+.room.chat-off .gifts, .room.chat-off .host-tools { bottom: 12px; }
+.room.chat-off .feed { display: none; }
+.join-pops {
+  position: absolute; left: 10px; top: 70px; z-index: 4;
+  display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+}
+.join-pop {
+  align-self: flex-start; padding: 5px 14px; border-radius: 999px; font-size: 14px;
+  background: rgba(0, 0, 0, 0.55); color: #fff; backdrop-filter: blur(4px);
+  border: 1px solid rgb(var(--violet-rgb) / 0.5);
+  animation: joinPop 3.2s ease both;
+}
+.join-pop b { color: var(--marigold); font-weight: 600; }
+@keyframes joinPop {
+  0% { opacity: 0; transform: translateX(-16px); }
+  10% { opacity: 1; transform: none; }
+  85% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .join-pop { animation: giftFade 3.2s linear both; } }

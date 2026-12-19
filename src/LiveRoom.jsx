@@ -43,6 +43,7 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
   const [feed, setFeed] = useState([]);
   const [giftError, setGiftError] = useState("");
   const [giftCooldown, setGiftCooldown] = useState(false);
+  const [chatHidden, setChatHidden] = useState(() => localStorage.getItem("chatHidden") === "1");
   const [ended, setEnded] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [reason, setReason] = useState("");
@@ -194,6 +195,12 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
     }
   }
 
+  function toggleChat() {
+    const next = !chatHidden;
+    setChatHidden(next);
+    try { localStorage.setItem("chatHidden", next ? "1" : "0"); } catch { /* ignore */ }
+  }
+
   async function sendGift(giftId) {
     if (giftCooldown) return;
     setGiftCooldown(true);
@@ -312,7 +319,7 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
   }
 
   return (
-    <div className="live room">
+    <div className={"live room" + (chatHidden ? " chat-off" : "")}>
       <div className="room-bar">
         <span className="room-name">
           {mode === "host" ? "Your live" : host.name}
@@ -320,6 +327,14 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
           {followers > 0 && <span className="room-sub"> · 👥 {followers}</span>}
         </span>
         <div className="bar-actions">
+          <button
+            className="chat-toggle"
+            aria-pressed={chatHidden}
+            aria-label={chatHidden ? "Show chat" : "Hide chat"}
+            onClick={toggleChat}
+          >
+            {chatHidden ? "💬 Show" : "💬 Hide"}
+          </button>
           {mode === "viewer" && (
             <button className={isFollowing ? "following" : "follow"} onClick={toggleFollow}>
               {isFollowing ? "✓ Following" : "+ Follow"}
@@ -376,8 +391,8 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
       ) : (
         <div className="stage">
           <div ref={videoRef} className="video" />
-          <GiftAnimations roomId={roomId} />
-          {feed.length > 0 && (
+          <GiftAnimations roomId={roomId} uid={uid} showJoins={!chatHidden && (mode === "host" || viewers <= 25)} />
+          {feed.length > 0 && !chatHidden && (
             <ul className="feed">
               {feed.map((e) => (
                 <li key={e.id} className={e.type === "gift" ? "gift-msg" : ""}>
@@ -416,7 +431,7 @@ export default function LiveRoom({ mode, roomId, host, uid, isGuest, coins, onEx
         </div>
       )}
 
-      {!needsUnlock && (
+      {!needsUnlock && !chatHidden && (
         <div className="chat">
           <input
             value={chatText}

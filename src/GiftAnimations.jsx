@@ -14,8 +14,9 @@ const DURATION = { small: 2400, medium: 3200, big: 4800 };
 const DROPS = Array.from({ length: 8 }, (_, i) => i);
 const SPARKS = Array.from({ length: 10 }, (_, i) => i);
 
-export default function GiftAnimations({ roomId }) {
+export default function GiftAnimations({ roomId, uid, showJoins = true }) {
   const [plays, setPlays] = useState([]);
+  const [joins, setJoins] = useState([]);
   const playsRef = useRef([]);
   const queue = useRef([]);
   const timers = useRef(new Map());
@@ -87,7 +88,38 @@ export default function GiftAnimations({ roomId }) {
     };
   }, [roomId]);
 
+  // "X joined" pop-ups. Short-lived, at most 3 on screen, never for yourself.
+  useEffect(() => {
+    if (!showJoins) return setJoins([]);
+    let first = true;
+    const q = query(collection(db, "lives", roomId, "joins"), orderBy("createdAt", "desc"), limit(5));
+    return onSnapshot(
+      q,
+      (snap) => {
+        if (first) {
+          first = false;
+          return;
+        }
+        snap.docChanges().forEach((ch) => {
+          if (ch.type !== "added") return;
+          const d = ch.doc.data();
+          if (d.from === uid) return;
+          const id = ch.doc.id;
+          setJoins((j) => [...j.slice(-2), { id, name: d.name }]);
+          setTimeout(() => setJoins((j) => j.filter((x) => x.id !== id)), 3200);
+        });
+      },
+      () => {}
+    );
+  }, [roomId, uid, showJoins]);
+
   return (
+    <>
+    <div className="join-pops" aria-live="polite">
+      {joins.map((j) => (
+        <div key={j.id} className="join-pop"><b>{j.name}</b> joined</div>
+      ))}
+    </div>
     <div className="gift-layer" aria-hidden="true">
       {plays.map((p) => (
         <div key={p.key}>
@@ -110,5 +142,6 @@ export default function GiftAnimations({ roomId }) {
         </div>
       ))}
     </div>
+    </>
   );
 }

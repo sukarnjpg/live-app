@@ -157,6 +157,7 @@ const presence = new Map();        // roomId -> Map(uid -> time of last "I'm wat
 const presenceWritten = new Map(); // roomId -> { n, t } last number saved
 const lastPing = new Map();        // "uid:roomId" -> time
 const PRESENCE_TTL = 60 * 1000;    // no ping for 60 seconds = left
+const lastJoinNote = new Map();    // roomId -> time of the last "X joined" notice
 
 function presenceCount(roomId) {
   const m = presence.get(roomId);
@@ -164,6 +165,24 @@ function presenceCount(roomId) {
   const now = Date.now();
   for (const [uid, t] of m) if (now - t > PRESENCE_TTL) m.delete(uid);
   return m.size;
+}
+
+// Writes an "X joined" notice that the room shows as a small pop-up (at most one per 1.5 seconds per live)
+async function announceJoin(roomId, uid) {
+  try {
+    const [live, me] = await Promise.all([
+      db.collection("lives").doc(roomId).get(),
+      db.collection("users").doc(uid).get(),
+    ]);
+    if (!live.exists) return;
+    await db.collection("lives").doc(roomId).collection("joins").add({
+      from: uid,
+      name: String(me.data()?.name || "Someone").slice(0, 30),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } catch {
+    /* a missing join notice is not worth an error */
+  }
 }
 
 function maybeWriteViewers(roomId) {
@@ -183,6 +202,7 @@ setInterval(() => {
     if (n === 0 && presenceWritten.get(roomId)?.n === 0) {
       presence.delete(roomId);
       presenceWritten.delete(roomId);
+      lastJoinNote.delete(roomId);
     }
   }
   for (const [key, t] of lastPing) if (now - t > PRESENCE_TTL) lastPing.delete(key);
@@ -759,7 +779,13 @@ http.createServer(async (req, res) => {
       lastPing.set(key, now);
       if (!presence.has(roomId) && presence.size >= 2000) return send(res, 429, { error: "Busy" });
       if (!presence.has(roomId)) presence.set(roomId, new Map());
-      presence.get(roomId).set(user.uid, now);
+      const room = presence.get(roomId);
+      const isNew = !room.has(user.uid);
+      room.set(user.uid, now);
+      if (isNew && now - (lastJoinNote.get(roomId) || 0) > 1500) {
+        lastJoinNote.set(roomId, now);
+        announceJoin(roomId, user.uid);
+      }
       return send(res, 200, { viewers: maybeWriteViewers(roomId) });
     }
 
